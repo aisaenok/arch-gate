@@ -3,6 +3,7 @@ import { analyzeJavaRepository } from "./analyzers/java.js";
 import { analyzeOpenApiRepository } from "./analyzers/openapi.js";
 import { analyzeTypeScriptRepository } from "./analyzers/typescript.js";
 import { evaluateRules } from "./core/engine.js";
+import { createSnapshot, type ArchitectureSnapshot } from "./core/snapshot.js";
 import {
   loadScipWorkspace
 } from "./scip/input.js";
@@ -123,6 +124,12 @@ function includeFreshnessGaps(result: EvaluationResult): EvaluationResult {
     status: result.status === "fail" ? "fail" : "partial",
     gaps: [...result.gaps, ...freshnessGaps]
   };
+}
+
+export async function runSnapshot(config: ResolvedGateConfig): Promise<ArchitectureSnapshot> {
+  const model = await buildArchitectureModel(config);
+  const result = includeFreshnessGaps(evaluateRules(model, config.rules, "check"));
+  return createSnapshot(model, config.rules, result);
 }
 
 export async function runCheck(
