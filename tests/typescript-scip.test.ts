@@ -1049,3 +1049,49 @@ test("missing and ambiguous transport occurrences do not prove absence of HTTP c
   assert.equal(ordinary.facts.some(fact => fact.kind === "http-call"), false);
   assert.equal(ordinary.evidence.find(item => item.factKind === "http-call")?.status, "complete");
 });
+
+
+test("merged standard-library type and value occurrences do not make JSON.stringify unresolved", async (t) => {
+  const { repository, scip } = await fixture(t);
+  const relativePath = "src/json.ts";
+  const code = 'export const serialize = (value: string) => JSON.stringify(value);\n';
+  await writeFile(path.join(repository.sourceDir, "json.ts"), code);
+  const json = code.indexOf("JSON");
+  const stringify = code.indexOf("stringify");
+  const global = "scip-typescript npm typescript 5.9.3 lib/";
+  const symbols = [
+    global + "`lib.es5.d.ts`/JSON#",
+    global + "`lib.es5.d.ts`/JSON.",
+    global + "`lib.es2015.symbol.wellknown.d.ts`/JSON#"
+  ];
+
+  async function analyze(receiverSymbols: string[]) {
+    const document = create(IndexSchema, {
+      documents: [{
+        relativePath,
+        occurrences: [
+          ...receiverSymbols.map(symbol => ({ range: [0, json, json + 4], symbol })),
+          { range: [0, stringify, stringify + 9], symbol: global + "`lib.es5.d.ts`/JSON#stringify()." }
+        ]
+      }]
+    }).documents[0]!;
+    return analyzeTypeScriptRepository(repository, {
+      scipIndex: parseScipIndex(toBinary(IndexSchema, create(IndexSchema, {
+        ...scip.raw, documents: [...scip.raw.documents, document]
+      })))
+    });
+  }
+
+  const good = await analyze(symbols);
+  assert.equal(good.facts.filter(fact => fact.kind === "http-call").length, 0);
+  assert.equal(good.evidence.find(item => item.factKind === "http-call")?.status, "complete");
+
+  for (const conflicting of [
+    [...symbols, "scip-typescript npm fixture 1.0.0 src/`json.ts`/JSON."],
+    [...symbols, "scip-typescript npm fixture 1.0.0 src/`json.ts`/JSON#"]
+  ]) {
+    const bad = await analyze(conflicting);
+    assert.equal(bad.evidence.find(item => item.factKind === "http-call")?.status, "partial");
+    assert.match(bad.evidence.find(item => item.factKind === "http-call")?.message ?? "", /ambiguous SCIP transport identity/);
+  }
+});
