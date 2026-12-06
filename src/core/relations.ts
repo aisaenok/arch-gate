@@ -30,7 +30,7 @@ function steps(
 }
 
 function traverseStep(
-  model: ArchitectureModel,
+  model: Pick<ArchitectureModel, "relations">,
   repositories: Set<string>,
   step: RepositoryRelationStep
 ): Set<string> {
@@ -73,7 +73,7 @@ export function repositoryRelationDescription(
 }
 
 export function relatedRepositoryIds(
-  model: ArchitectureModel,
+  model: Pick<ArchitectureModel, "relations">,
   current: Fact,
   match: RepositoryRelationMatch
 ): Set<string> | undefined {
@@ -99,7 +99,7 @@ export function relatedRepositoryIds(
 }
 
 export function repositoryRelationMatches(
-  model: ArchitectureModel,
+  model: Pick<ArchitectureModel, "relations">,
   current: Fact,
   candidate: Fact,
   match: RepositoryRelationMatch
