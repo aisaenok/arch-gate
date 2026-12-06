@@ -8,6 +8,8 @@ import type { ScipWorkspace } from "../scip/workspace.js";
 import {
   resolveTypeScriptModuleSpecifierWithScip,
   resolveTypeScriptSymbolAtRange,
+  resolveTypeScriptValueOccurrence,
+  type TypeScriptScipSymbolResolution,
   typeScriptExternalMemberName,
   typeScriptExternalPackageName,
   type TypeScriptScipSourceRange
@@ -62,6 +64,11 @@ interface TransportBinding {
   module: string;
   importedName?: string;
 }
+
+type TransportResolution =
+  | { status: "transport"; binding: TransportBinding }
+  | { status: "not-transport" }
+  | { status: "missing" | "ambiguous" };
 
 interface HttpCallRecord {
   fact: Fact;
@@ -254,22 +261,23 @@ function scipSymbolForNode(
   );
 }
 
-function transportBindingFromScip(
+function scipIdentityForNode(
   node: ts.Node,
   repository: ResolvedTypeScriptRepository,
-  scipIndex: ScipIndex | undefined,
+  index: ScipIndex
+): TypeScriptScipSymbolResolution {
+  const source = node.getSourceFile();
+  const range = scipRange(source, node);
+  return range
+    ? resolveTypeScriptValueOccurrence(index, relativeToRoot(source.fileName, repository.root), range)
+    : { status: "missing" };
+}
+
+function transportBindingFromSymbol(
+  symbol: string,
+  repository: ResolvedTypeScriptRepository,
   importedNameOverride?: string
 ): TransportBinding | undefined {
-  const symbol = scipSymbolForNode(
-    node,
-    repository,
-    scipIndex
-  );
-
-  if (!symbol) {
-    return undefined;
-  }
-
   const packageName =
     typeScriptExternalPackageName(symbol);
   const memberName =
@@ -323,114 +331,70 @@ function resolveTransportExpression(
   expression: ts.Expression,
   checker: ts.TypeChecker,
   repository: ResolvedTypeScriptRepository,
-  scipIndex: ScipIndex | undefined,
+  scipIndex: ScipIndex,
   seen = new Set<ts.Symbol>()
-): TransportBinding | undefined {
+): TransportResolution {
+  const resolve = (node: ts.Expression) =>
+    resolveTransportExpression(node, checker, repository, scipIndex, seen);
+
   if (
     ts.isParenthesizedExpression(expression) ||
     ts.isAsExpression(expression) ||
     ts.isTypeAssertionExpression(expression) ||
     ts.isNonNullExpression(expression)
   ) {
-    return resolveTransportExpression(
-      expression.expression,
-      checker,
-      repository,
-      scipIndex,
-      seen
-    );
+    return resolve(expression.expression);
   }
 
   if (ts.isCallExpression(expression)) {
-    const factory = resolveTransportExpression(
-      expression.expression,
-      checker,
-      repository,
-      scipIndex,
-      seen
-    );
-
-    if (factory && isTransportFactory(factory)) {
-      return {
-        module: "axios",
-        importedName: "default"
-      };
-    }
-
-    return undefined;
+    const factory = resolve(expression.expression);
+    if (factory.status !== "transport") return factory;
+    return isTransportFactory(factory.binding)
+      ? { status: "transport", binding: { module: "axios", importedName: "default" } }
+      : { status: "not-transport" };
   }
 
   if (ts.isIdentifier(expression)) {
-    const direct = transportBindingFromScip(
-      expression,
-      repository,
-      scipIndex
-    );
+    const identity = scipIdentityForNode(expression, repository, scipIndex);
+    if (identity.status !== "found") return { status: identity.status };
 
-    if (direct) {
-      return direct;
-    }
+    const direct = transportBindingFromSymbol(identity.symbol, repository);
+    if (direct) return { status: "transport", binding: direct };
 
     let symbol = checker.getSymbolAtLocation(expression);
-
-    if (
-      symbol &&
-      (symbol.flags & ts.SymbolFlags.Alias) !== 0
-    ) {
+    if (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
       symbol = checker.getAliasedSymbol(symbol);
     }
-
-    if (!symbol || seen.has(symbol)) {
-      return undefined;
-    }
-
+    if (!symbol || seen.has(symbol)) return { status: "not-transport" };
     seen.add(symbol);
 
     for (const declaration of symbol.declarations ?? []) {
-      if (
-        ts.isVariableDeclaration(declaration) &&
-        declaration.initializer
-      ) {
-        const resolved = resolveTransportExpression(
-          declaration.initializer,
-          checker,
-          repository,
-          scipIndex,
-          seen
-        );
-        if (resolved) return resolved;
+      if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+        const result = resolve(declaration.initializer);
+        if (result.status !== "not-transport") return result;
       }
     }
 
-    return undefined;
+    return { status: "not-transport" };
   }
 
   if (ts.isPropertyAccessExpression(expression)) {
-    const direct = transportBindingFromScip(
-      expression.name,
-      repository,
-      scipIndex,
-      expression.name.text
-    );
-
-    if (direct) {
-      return direct;
+    const identity = scipIdentityForNode(expression.name, repository, scipIndex);
+    if (identity.status === "ambiguous") return { status: "ambiguous" };
+    if (identity.status === "found") {
+      const direct = transportBindingFromSymbol(identity.symbol, repository, expression.name.text);
+      if (direct) return { status: "transport", binding: direct };
     }
 
-    const base = resolveTransportExpression(
-      expression.expression,
-      checker,
-      repository,
-      scipIndex,
-      seen
-    );
-
-    return base
-      ? {
-          ...base,
-          importedName: expression.name.text
-        }
-      : undefined;
+    const base = resolve(expression.expression);
+    if (base.status === "transport") {
+      return {
+        status: "transport",
+        binding: { ...base.binding, importedName: expression.name.text }
+      };
+    }
+    if (base.status === "missing" || base.status === "ambiguous") return base;
+    return identity.status === "missing" ? { status: "missing" } : { status: "not-transport" };
   }
 
   if (
@@ -438,24 +402,13 @@ function resolveTransportExpression(
     expression.argumentExpression &&
     ts.isStringLiteral(expression.argumentExpression)
   ) {
-    const base = resolveTransportExpression(
-      expression.expression,
-      checker,
-      repository,
-      scipIndex,
-      seen
-    );
-
-    return base
-      ? {
-          ...base,
-          importedName:
-            expression.argumentExpression.text
-        }
-      : undefined;
+    const base = resolve(expression.expression);
+    return base.status === "transport"
+      ? { status: "transport", binding: { ...base.binding, importedName: expression.argumentExpression.text } }
+      : base;
   }
 
-  return undefined;
+  return { status: "not-transport" };
 }
 
 function staticPath(
@@ -1238,6 +1191,7 @@ export async function analyzeTypeScriptRepository(
     ts.TypeAliasDeclaration
   >();
   const dynamicDispatches: DynamicDispatchRecord[] = [];
+  const transportIdentityGaps: string[] = [];
   let unresolvedInternalImports = 0;
   let unresolvedCallbackFlows = 0;
   let unresolvedTypeProvenance = 0;
@@ -1481,13 +1435,18 @@ export async function analyzeTypeScriptRepository(
         let method: string | undefined;
         let requestPath: string | undefined;
 
-        const transportBinding =
-          resolveTransportExpression(
-            node.expression,
-            checker,
-            repository,
-            analysisOptions.scipIndex
-          );
+        const transportResolution = analysisOptions.scipIndex
+          ? resolveTransportExpression(node.expression, checker, repository, analysisOptions.scipIndex)
+          : undefined;
+        if (
+          transportResolution?.status === "missing" ||
+          transportResolution?.status === "ambiguous"
+        ) {
+          transportIdentityGaps.push(`${source}: ${transportResolution.status} SCIP transport identity`);
+        }
+        const transportBinding = transportResolution?.status === "transport"
+          ? transportResolution.binding
+          : undefined;
 
         if (
           transportBinding &&
@@ -1918,19 +1877,18 @@ export async function analyzeTypeScriptRepository(
   const importResolutionStatus = importIssues.length === 0 ? "complete" : "partial";
   const importResolutionMessage = importIssues.length > 0 ? importIssues.join("; ") : undefined;
 
-  const transportEvidenceMessage = !analysisOptions.scipIndex
-    ? "SCIP index is required for TypeScript transport symbol identity."
-    : coverage?.message;
+  const transportIssues: string[] = [];
+  if (!analysisOptions.scipIndex) {
+    transportIssues.push("SCIP index is required for TypeScript transport symbol identity.");
+  }
+  if (coverage?.message) transportIssues.push(coverage.message);
+  if (transportIdentityGaps.length > 0) {
+    transportIssues.push(`${transportIdentityGaps.length} call site(s) have unresolved SCIP transport identity: ${transportIdentityGaps.slice(0, 3).join("; ")}`);
+  }
+  const transportEvidenceMessage = transportIssues.length ? transportIssues.join("; ") : undefined;
   const transportEvidenceStatus = transportEvidenceMessage ? "partial" : "complete";
 
-  const reachabilityIssues: string[] = [];
-  if (coverage?.message) reachabilityIssues.push(coverage.message);
-
-  if (!analysisOptions.scipIndex) {
-    reachabilityIssues.push(
-      "SCIP index is unavailable for transport symbol identity"
-    );
-  }
+  const reachabilityIssues = [...transportIssues];
 
   if (unresolvedInternalImports > 0) {
     reachabilityIssues.push(

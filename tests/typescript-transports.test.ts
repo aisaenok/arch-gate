@@ -7,7 +7,9 @@ import type {
   Fact,
   ResolvedTypeScriptRepository
 } from "../src/core/model.js";
-import { loadScipIndex } from "../src/scip/index.js";
+import { loadScipIndex, parseScipIndex } from "../src/scip/index.js";
+import { toBinary } from "@bufbuild/protobuf";
+import { IndexSchema } from "@scip-code/scip";
 import {
   writeSyntheticTypeScriptScipIndex
 } from "./helpers/typescript-scip.js";
@@ -162,4 +164,28 @@ test("axios.create itself is not emitted as an HTTP call", async () => {
   const analysis = await analyzeFixture("pl-axios-create-only")
 
   assert.equal(httpCalls(analysis.facts).length, 0);
+});
+
+
+test("alias value flow cannot replace missing SCIP identity of the callee or transport origin", async () => {
+  const current = repository("pl-transport-fetch-alias");
+  const file = await writeSyntheticTypeScriptScipIndex(current.root);
+  for (const [line, start, end] of [[3, 9, 16], [0, 16, 21]]) {
+    const index = await loadScipIndex(file);
+    const document = index.raw.documents.find(item => item.relativePath === "src/runtime.ts")!;
+    const before = document.occurrences.length;
+    document.occurrences = document.occurrences.filter(item =>
+      !(item.range[0] === line && item.range[1] === start && item.range[2] === end)
+    );
+    assert.ok(document.occurrences.length < before, "fixture occurrence must exist");
+    const result = await analyzeTypeScriptRepository(current, {
+      scipIndex: parseScipIndex(toBinary(IndexSchema, index.raw))
+    });
+    assert.equal(httpCalls(result.facts).length, 0);
+    for (const factKind of ["http-call", "http-reach"]) {
+      const evidence = result.evidence.find(item => item.factKind === factKind);
+      assert.equal(evidence?.status, "partial");
+      assert.match(evidence?.message ?? "", /missing SCIP transport identity/);
+    }
+  }
 });
