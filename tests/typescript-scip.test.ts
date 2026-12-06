@@ -96,7 +96,8 @@ export const load = () => get("/api/applications");
           {
             range: [0, 20, 33],
             symbol: barrelModule
-          }
+          },
+          { range: [2, 26, 29], symbol: httpGet }
         ]
       },
       {
@@ -1011,4 +1012,40 @@ test("empty but present TypeScript document is not a document coverage gap", asy
     scipIndex: parseScipIndex(toBinary(IndexSchema, scip.raw))
   });
   assert.equal(analysis.evidence.find((item) => item.factKind === "http-call")?.status, "complete");
+});
+
+
+test("missing and ambiguous transport occurrences do not prove absence of HTTP calls", async (t) => {
+  const { repository, scip } = await fixture(t);
+  const relativePath = "src/probe.ts";
+  const code = 'export const probe = () => fetch("/probe");\n';
+  await writeFile(path.join(repository.sourceDir, "probe.ts"), code);
+  const start = code.indexOf("fetch");
+  const fetchSymbol = "scip-typescript npm typescript 5.9.3 lib/`lib.dom.d.ts`/fetch().";
+  const otherSymbol = "scip-typescript npm fixture 1.0.0 src/`probe.ts`/fetch().";
+  async function analyze(symbols: string[]) {
+    const document = create(IndexSchema, {
+      documents: [{
+        relativePath,
+        occurrences: symbols.map(symbol => ({ range: [0, start, start + 5], symbol }))
+      }]
+    }).documents[0]!;
+    const index = create(IndexSchema, { ...scip.raw, documents: [...scip.raw.documents, document] });
+    return analyzeTypeScriptRepository(repository, { scipIndex: parseScipIndex(toBinary(IndexSchema, index)) });
+  }
+  for (const [symbols, reason] of [[[], "missing"], [[fetchSymbol, otherSymbol], "ambiguous"]] as const) {
+    const result = await analyze([...symbols]);
+    assert.equal(result.facts.some(fact => fact.kind === "http-call"), false);
+    for (const kind of ["http-call", "http-reach"]) {
+      const evidence = result.evidence.find(item => item.factKind === kind);
+      assert.equal(evidence?.status, "partial");
+      assert.match(evidence?.message ?? "", new RegExp(`src/probe\\.ts:.*${reason} SCIP transport identity`));
+    }
+  }
+  const valid = await analyze([fetchSymbol, fetchSymbol]);
+  assert.equal(valid.facts.filter(fact => fact.kind === "http-call").length, 1);
+  assert.equal(valid.evidence.find(item => item.factKind === "http-call")?.status, "complete");
+  const ordinary = await analyze([otherSymbol]);
+  assert.equal(ordinary.facts.some(fact => fact.kind === "http-call"), false);
+  assert.equal(ordinary.evidence.find(item => item.factKind === "http-call")?.status, "complete");
 });
