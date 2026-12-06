@@ -265,6 +265,27 @@ export async function writeSyntheticTypeScriptScipIndex(
 
     visitTransportRoots(source);
 
+    // Synthetic fixtures also represent non-transport identifier identities.
+    const localSymbols = new Map<ts.Symbol, string>();
+    const visitOtherIdentifiers = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const range = occurrenceRange(source, node);
+        const symbol = checker.getSymbolAtLocation(node);
+        if (range && symbol && !occurrences.some((item) =>
+          item.range.every((value, index) => value === range[index])
+        )) {
+          let identity = localSymbols.get(symbol);
+          if (!identity) {
+            identity = `local ${localSymbols.size}`;
+            localSymbols.set(symbol, identity);
+          }
+          addOccurrence(node, identity);
+        }
+      }
+      ts.forEachChild(node, visitOtherIdentifiers);
+    };
+    visitOtherIdentifiers(source);
+
     for (const statement of source.statements) {
       if (
         !ts.isImportDeclaration(statement) ||
