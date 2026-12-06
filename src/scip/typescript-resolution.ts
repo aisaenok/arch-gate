@@ -74,6 +74,37 @@ export function resolveTypeScriptSymbolOccurrence(
   return { status: "found", symbol: symbols[0]! };
 }
 
+function isMergedTypeDeclaration(typeSymbol: string, valueSymbol: string): boolean {
+  if (!typeSymbol.endsWith("#") || !valueSymbol.endsWith(".")) return false;
+  if (typeSymbol.slice(0, -1) === valueSymbol.slice(0, -1)) return true;
+
+  // TypeScript's global standard-library declarations are augmented across lib files.
+  const global = /^scip-typescript npm typescript ([^ ]+) lib\/`?lib\.[^/]+`?\/([A-Za-z_$][\w$]*)[.#]$/;
+  const type = global.exec(typeSymbol);
+  const value = global.exec(valueSymbol);
+  return !!type && !!value && type[1] === value[1] && type[2] === value[2];
+}
+
+export function resolveTypeScriptValueOccurrence(
+  index: ScipIndex,
+  sourceFile: string,
+  range: TypeScriptScipSourceRange
+): TypeScriptScipSymbolResolution {
+  const resolution = resolveTypeScriptSymbolOccurrence(index, sourceFile, range);
+  if (resolution.status !== "ambiguous") return resolution;
+
+  const values = resolution.symbols.filter((symbol) => !symbol.endsWith("#"));
+  if (values.length !== 1) return resolution;
+
+  const value = values[0]!;
+  if (resolution.symbols.every((symbol) =>
+    symbol === value || isMergedTypeDeclaration(symbol, value)
+  )) {
+    return { status: "found", symbol: value };
+  }
+  return resolution;
+}
+
 export function resolveTypeScriptSymbolAtRange(
   index: ScipIndex,
   sourceFile: string,
