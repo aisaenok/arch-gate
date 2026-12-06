@@ -116,6 +116,8 @@ test("normal analysis pipeline loads configured Java SCIP input without changing
     model.facts[0]?.operationKey,
     "GET /api/status"
   );
+  assert.equal(model.evidence[0]?.status, "partial");
+  assert.match(model.evidence[0]?.message ?? "", /SCIP index is missing 1 analyzed source document/);
 });
 
 test("configured Java SCIP input is required to be readable", async (t) => {
@@ -225,6 +227,7 @@ public final class Controller implements ApplicationApi {
       IndexSchema,
       create(IndexSchema, {
         documents: [
+          { relativePath: "src/main/java/dev/test/api/ApplicationApi.java" },
           {
             relativePath:
               "src/main/java/dev/test/api/BaseApi.java",
@@ -484,4 +487,20 @@ test("interface endpoint analysis without SCIP is partial instead of guessed", a
     /SCIP index is required/
   );
   assert.deepEqual(model.diagnostics, []);
+});
+
+
+test("missing SCIP definition occurrence for a concrete Java method is partial", async (t) => {
+  const repository = await javaDirectInterfaceFixture(t, true);
+  const bytes = await import("node:fs/promises").then((fs) => fs.readFile(repository.scipIndexFile!));
+  const { fromBinary } = await import("@bufbuild/protobuf");
+  const index = fromBinary(IndexSchema, bytes);
+  const controller = index.documents.find((document) => document.relativePath.endsWith("/Controller.java"))!;
+  controller.occurrences = [];
+  await writeFile(repository.scipIndexFile!, toBinary(IndexSchema, index));
+
+  const model = await buildArchitectureModel(gateConfig(repository));
+  assert.equal(model.facts.length, 0);
+  assert.equal(model.evidence[0]?.status, "partial");
+  assert.match(model.evidence[0]?.message ?? "", /incomplete local definition metadata|missing or ambiguous SCIP implementation method definition/);
 });
