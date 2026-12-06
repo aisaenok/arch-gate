@@ -22,6 +22,7 @@ import {
   repositoryRelationDescription
 } from "./relations.js";
 import { selectFacts } from "./selectors.js";
+import { violationFingerprint } from "./baseline.js";
 
 type ConditionStatus = "pass" | "fail" | "partial";
 
@@ -537,6 +538,13 @@ export function evaluateRules(
   scope: RuleScope
 ): EvaluationResult {
   const violations: Violation[] = [];
+  const topology = {
+    repositories: Object.values(model.repositories).map(({ id, type, roles }) =>
+      ({ id, type, roles: [...roles].sort() })
+    ).sort((a, b) => a.id.localeCompare(b.id)),
+    relations: model.relations.map(({ type, from, to }) => ({ type, from, to }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  };
   const gaps: CoverageGap[] = [];
   const seenGaps = new Set<string>();
 
@@ -576,6 +584,7 @@ export function evaluateRules(
 
           violations.push({
             rule: rule.id,
+            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, relationEvaluation.details),
             message:
               condition.message ?? rule.description,
             source: factField(
@@ -619,6 +628,7 @@ export function evaluateRules(
 
           violations.push({
             rule: rule.id,
+            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, memberEvaluation.details),
             message:
               condition.message ?? rule.description,
             source: factField(
@@ -643,6 +653,7 @@ export function evaluateRules(
 
         violations.push({
           rule: rule.id,
+          fingerprint: violationFingerprint(rule, condition, fact, scope, topology),
           message:
             condition.message ?? rule.description,
           source: factField(fact, rule.sourceField),

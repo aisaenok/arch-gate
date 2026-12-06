@@ -264,6 +264,25 @@ npm run arch-gate -- plan ./architecture-intent.json --config ./arch-gate.yml
 npm run arch-gate -- check --config ./arch-gate.yml --format json
 ```
 
+## Violation baseline
+
+For brownfield adoption, explicitly capture existing confirmed violations once:
+
+```bash
+arch-gate baseline create --config arch-gate.yml --output arch-baseline.json
+arch-gate check --config arch-gate.yml --baseline arch-baseline.json
+```
+
+Commit the versioned JSON baseline and review changes as policy changes. Baseline creation refuses an existing output file or incomplete evidence. Normal check never changes the file. A matched violation consumes one recorded count and remains visible as accepted; additional occurrences still fail. Unused counts are reported. Remove only resolved entries/counts via:
+
+```bash
+arch-gate baseline prune --config arch-gate.yml --output arch-baseline.json
+```
+
+Prune never adds new violations and refuses incomplete evidence. Remove unused entries promptly: a violation with the same fingerprint can otherwise reconsume an unused allowance. Protect baseline changes through code review.
+
+Fingerprints bind scope, rule ID, semantic selector and condition, the full emitted fact (including repository-relative source positions where present), logical repository topology and relation evaluation details. They do not depend on diagnostic message wording or JSON object key order. This is intentionally conservative: moves or line changes, topology changes and analyzer fact-schema changes can require a reviewed new baseline. It cannot distinguish violations that the fact model itself represents identically; multiplicity is preserved. Baseline applies only to check, not plan. Evidence gaps are never accepted; a check with only accepted violations and gaps is PARTIAL, not PASS. Invalid baseline files and other execution errors remain configuration/analysis errors.
+
 ## Deliberate limits
 
 This is still a PoC.
@@ -272,5 +291,5 @@ This is still a PoC.
 - Call reachability follows statically resolved call targets, a bounded set of known standard callback APIs, and exact concrete bindings for interface-typed receivers. Unknown higher-order function execution and unresolved HTTP-capable interface dispatch are reported as partial evidence; arbitrary interprocedural value flow and runtime DI container resolution are intentionally not inferred.
 - Java endpoint extraction supports explicitly configured JAX-RS repositories, including SCIP-backed interface metadata inheritance across configured repositories. General Java type resolution beyond endpoint implementation relationships and Spring MVC are not implemented yet.
 - Repository relations support direct edges and explicit bounded paths; unrestricted graph reachability and wildcard graph queries are intentionally not implemented.
-- No baseline/diff/impact/why graph tooling yet.
+- No diff/impact/why graph tooling yet.
 - The YAML DSL stays intentionally small; semantic complexity belongs in analyzers/facts, not in increasingly programmable YAML.

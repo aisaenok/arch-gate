@@ -207,6 +207,7 @@ export interface ArchitectureModel {
 
 export interface Violation {
   rule: string;
+  fingerprint?: string;
   message: string;
   source?: string;
   target?: string;
@@ -220,9 +221,28 @@ export interface CoverageGap {
   repositoryId?: string;
 }
 
+export interface BaselineEntry {
+  fingerprint: string;
+  rule: string;
+  source?: string;
+  target?: string;
+  count: number;
+}
+
+export interface ViolationBaseline {
+  version: 1;
+  entries: BaselineEntry[];
+}
+
+export interface BaselineReport {
+  accepted: Violation[];
+  unused: BaselineEntry[];
+}
+
 export interface EvaluationResult {
   status: GateStatus;
   violations: Violation[];
+  baseline?: BaselineReport;
   gaps: CoverageGap[];
   diagnostics?: AnalysisDiagnostic[];
 }
