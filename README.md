@@ -69,6 +69,10 @@ JAX-RS interface implementation matching is SCIP-backed. Repository-local and cr
 
 If Java syntax cannot be parsed, or a configured Java `sourceDir` is unavailable, endpoint evidence becomes `PARTIAL` rather than producing a false confident result. Available source roots are still analyzed, so partial evidence can coexist with valid endpoint facts.
 
+## SCIP document coverage
+
+A configured SCIP index must contain a document for every source file actually discovered by the Java or TypeScript analyzer. Missing documents degrade SCIP-dependent evidence to `PARTIAL`, while independently established syntax facts may remain. Java also requires an unambiguous method definition occurrence before resolving an unannotated concrete method. A present empty document is not automatically a coverage gap: source files can legitimately have no semantic occurrences. Document coverage does not prove index freshness or completeness of all individual symbol relationships; those are separate checks.
+
 ## TypeScript semantics
 
 The TypeScript analyzer deliberately combines SCIP with a TypeScript `Program` and `TypeChecker`.

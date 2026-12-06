@@ -4,6 +4,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { parser } from "@lezer/java";
 import { operationKey } from "../core/routes.js";
 import type { ScipIndex } from "../scip/index.js";
+import { checkScipDocumentCoverage } from "../scip/coverage.js";
 import { ScipWorkspace } from "../scip/workspace.js";
 import {
   javaDefinitionLine,
@@ -661,6 +662,11 @@ export async function analyzeJavaRepository(
   const scipResolutionFailures: string[] = [];
 
   if (options.scipIndex) {
+    const coverage = checkScipDocumentCoverage(
+      options.scipIndex, repository.root, files
+    );
+    if (coverage.message) scipResolutionFailures.push(coverage.message);
+
     for (const entry of interfaceEndpointEntries) {
       const resolution =
         resolveJavaEndpointImplementationsWithScip(
@@ -668,9 +674,9 @@ export async function analyzeJavaRepository(
           entry.candidate
         );
 
-      if (resolution.interfaceSymbols.length === 0) {
+      if (resolution.interfaceSymbols.length !== 1) {
         scipResolutionFailures.push(
-          `${entry.candidate.interfaceSourceFile}:${entry.candidate.interfaceDefinitionLine}: SCIP interface method definition is missing`
+          `${entry.candidate.interfaceSourceFile}:${entry.candidate.interfaceDefinitionLine}: SCIP interface method definition is missing or ambiguous`
         );
         continue;
       }
@@ -747,14 +753,14 @@ export async function analyzeJavaRepository(
         const symbols = javaDefinitionSymbolsAt(
           options.scipIndex, sourceFile, definitionLine, methodName(method, info.file.source)
         );
-        const targets = [...new Set(symbols.flatMap(
-          (symbol) => [...options.scipIndex!.getImplementationTargets(symbol)]
-        ))];
-        if (targets.length === 0) continue;
+        if (!options.scipIndex.getDocument(sourceFile)) continue;
         if (symbols.length !== 1) {
-          scipResolutionFailures.push(`${sourceFile}:${definitionLine}: ambiguous SCIP implementation method definition`);
+          scipResolutionFailures.push(`${sourceFile}:${definitionLine}: missing or ambiguous SCIP implementation method definition`);
           continue;
         }
+
+        const targets = options.scipIndex.getImplementationTargets(symbols[0]!);
+        if (targets.length === 0) continue;
 
         const result = await resolveInterfaceTargets(targets, workspace, repository.id, localFiles);
         if (result.error !== undefined) {

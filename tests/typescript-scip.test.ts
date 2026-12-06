@@ -989,3 +989,26 @@ test("cross-repository type provenance requires federated SCIP definition instea
     /match multiple SCIP workspace definitions/
   );
 });
+
+
+test("a configured SCIP index missing an analyzed TypeScript document cannot prove complete HTTP coverage", async (t) => {
+  const { repository, scip } = await fixture(t);
+  await writeFile(path.join(repository.sourceDir, "unindexed.ts"), 'export const load = () => fetch("/unindexed");\n');
+  const analysis = await analyzeTypeScriptRepository(repository, { scipIndex: scip });
+  for (const kind of ["http-call", "http-reach", "module-dependency", "api-boundary-type"]) {
+    const evidence = analysis.evidence.find((item) => item.factKind === kind);
+    assert.equal(evidence?.status, "partial", kind);
+    assert.match(evidence?.message ?? "", /src\/unindexed\.ts/);
+  }
+  assert.equal(analysis.evidence.find((item) => item.factKind === "type-declaration")?.status, "complete");
+});
+
+test("empty but present TypeScript document is not a document coverage gap", async (t) => {
+  const { repository, scip } = await fixture(t);
+  await writeFile(path.join(repository.sourceDir, "empty.ts"), "// no symbols\n");
+  scip.raw.documents.push(create(IndexSchema, { documents: [{ relativePath: "src/empty.ts" }] }).documents[0]!);
+  const analysis = await analyzeTypeScriptRepository(repository, {
+    scipIndex: parseScipIndex(toBinary(IndexSchema, scip.raw))
+  });
+  assert.equal(analysis.evidence.find((item) => item.factKind === "http-call")?.status, "complete");
+});
