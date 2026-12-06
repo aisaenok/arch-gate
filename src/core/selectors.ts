@@ -1,12 +1,16 @@
 import type {
-  ArchitectureModel,
   Fact,
   RepositoryRoleSelector,
   RuleSelector
 } from "./model.js";
 
+export interface FactSelectionModel {
+  repositories: Record<string, { roles: readonly string[] }>;
+  facts: readonly Fact[];
+}
+
 function repositoryHasRole(
-  model: ArchitectureModel,
+  model: FactSelectionModel,
   fact: Fact,
   selector: RepositoryRoleSelector
 ): boolean {
@@ -17,7 +21,7 @@ function repositoryHasRole(
 }
 
 export function selectFacts(
-  model: ArchitectureModel,
+  model: FactSelectionModel,
   selector: RuleSelector
 ): Fact[] {
   return model.facts.filter((fact) => {

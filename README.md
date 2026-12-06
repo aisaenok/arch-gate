@@ -302,6 +302,23 @@ If either snapshot has incomplete evidence or rule gaps, diff reports PARTIAL (e
 
 Snapshot and diff return 0 for a complete capture/comparison (even with violations or observed changes), 3 for partial evidence, 2 for execution or format errors. Use check for enforcement. Snapshot version 1 is not a cross-analyzer-version compatibility guarantee; generate both snapshots using the same arch-gate version and review topology/policy changes. Freshness is only verified where configured.
 
+## Architecture impact analysis
+
+```bash
+arch-gate impact --before before.json --after after.json --format json
+```
+
+Impact analysis uses changed facts as seeds and traces potential dependents through the observed snapshot graph:
+
+- resolved internal module imports: imported file to importer;
+- HTTP reachability: terminal file to source file;
+- API boundary type facts: local target file to consumer;
+- configured check/both-scope memberOf conditions: matching candidate to selected fact, with the original field equality, selector filters, roles and repository relation/match constraints. These are policy dependencies, not proof of runtime calls. Negated membership is also a policy dependency.
+
+Nodes are repository-qualified files, contract operations and contract schemas. The report lists direct added/removed fact counts, affected repositories, and a shortest witness from a changed node for each reachable dependent. Each witness contains the preceding node and the actual fact or rule match. The before/after graphs are traversed independently, so paths never combine edges that did not coexist. Cycles are safe; one deterministic shortest witness per node is retained, not all possible paths.
+
+This is potential architectural impact, not a Git source diff or prediction of runtime behavior. Multiple operations in one file can conservatively affect the same dependents. Unchanged facts with changed implementation bodies are not detected. Schema field changes are not represented by the current contract-schema fact. External dependencies, unmodeled Java call paths and arbitrary dependency semantics are not inferred. Repository configuration, topology or rule changes are flagged for separate review rather than guessed. Incomplete evidence or unmappable changed facts produce PARTIAL (exit 3); complete analysis of the supported graph returns 0. Check remains the enforcement command.
+
 ## Deliberate limits
 
 This is still a PoC.
@@ -310,5 +327,5 @@ This is still a PoC.
 - Call reachability follows statically resolved call targets, a bounded set of known standard callback APIs, and exact concrete bindings for interface-typed receivers. Unknown higher-order function execution and unresolved HTTP-capable interface dispatch are reported as partial evidence; arbitrary interprocedural value flow and runtime DI container resolution are intentionally not inferred.
 - Java endpoint extraction supports explicitly configured JAX-RS repositories, including SCIP-backed interface metadata inheritance across configured repositories. General Java type resolution beyond endpoint implementation relationships and Spring MVC are not implemented yet.
 - Repository relations support direct edges and explicit bounded paths; unrestricted graph reachability and wildcard graph queries are intentionally not implemented.
-- No impact/why graph tooling yet.
+- No dedicated why/explain command yet. Impact witnesses explain graph paths, not all rule evaluation decisions.
 - The YAML DSL stays intentionally small; semantic complexity belongs in analyzers/facts, not in increasingly programmable YAML.
