@@ -4,7 +4,8 @@ import type {
 import {
   loadScipIndex
 } from "./index.js";
-import { ScipWorkspace } from "./workspace.js";
+import { ScipWorkspace, type ScipWorkspaceRepository } from "./workspace.js";
+import { verifyScipFreshness } from "./freshness.js";
 
 type ScipRepository = Extract<
   ResolvedRepository,
@@ -23,21 +24,25 @@ function hasScipInput(
 export async function loadScipWorkspace(
   repositories: readonly ResolvedRepository[]
 ): Promise<ScipWorkspace> {
-  const entries = await Promise.all(
-    repositories
-      .filter(hasScipInput)
-      .filter(
-        (repository) =>
-          repository.scipIndexFile !== undefined
-      )
-      .map(async (repository) => ({
+  const entries: ScipWorkspaceRepository[] = [];
+  const issues = new Map<string, string>();
+
+  for (const repository of repositories.filter(hasScipInput)) {
+    if (repository.scipFreshness) {
+      const result = await verifyScipFreshness(repository);
+      if (result.status === "invalid") {
+        issues.set(repository.id, result.message);
+        continue;
+      }
+      entries.push({ repositoryId: repository.id, repositoryRoot: repository.root, index: result.index });
+    } else if (repository.scipIndexFile) {
+      entries.push({
         repositoryId: repository.id,
         repositoryRoot: repository.root,
-        index: await loadScipIndex(
-          repository.scipIndexFile!
-        )
-      }))
-  );
+        index: await loadScipIndex(repository.scipIndexFile)
+      });
+    }
+  }
 
-  return new ScipWorkspace(entries);
+  return new ScipWorkspace(entries, issues);
 }
