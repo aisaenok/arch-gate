@@ -283,6 +283,25 @@ Prune never adds new violations and refuses incomplete evidence. Remove unused e
 
 Fingerprints bind scope, rule ID, semantic selector and condition, the full emitted fact (including repository-relative source positions where present), logical repository topology and relation evaluation details. They do not depend on diagnostic message wording or JSON object key order. This is intentionally conservative: moves or line changes, topology changes and analyzer fact-schema changes can require a reviewed new baseline. It cannot distinguish violations that the fact model itself represents identically; multiplicity is preserved. Baseline applies only to check, not plan. Evidence gaps are never accepted; a check with only accepted violations and gaps is PARTIAL, not PASS. Invalid baseline files and other execution errors remain configuration/analysis errors.
 
+## Architecture snapshots and diff
+
+Capture two states from their respective checkouts, each with its own current SCIP indexes:
+
+```bash
+arch-gate snapshot --config arch-gate.yml --output before.json
+# Change checkout and regenerate indexes.
+arch-gate snapshot --config arch-gate.yml --output after.json
+arch-gate diff --before before.json --after after.json --format json
+```
+
+A snapshot contains versioned, deterministic facts, analyzer evidence, raw (pre-baseline) violations, gaps, logical repository configuration, relations and rules. Snapshot capture does not overwrite existing files. Source paths and repository IDs are compared, not checkout roots. Snapshots may contain internal API paths, names and diagnostic messages; store them as project artifacts rather than publishing them.
+
+Diff compares exact multisets, preserving multiplicity and reporting additions/removals, including for module dependencies, HTTP reachability and contract operations. A changed fact is an old value removed and a new value added; no heuristic rename or move matching is performed. Evidence is compared by repository/producer/fact kind, with explicit before/after changes. Missing expected evidence is detected even if no rule currently uses that fact kind.
+
+If either snapshot has incomplete evidence or rule gaps, diff reports PARTIAL (exit 3) and only observed deltas; disappearance of a violation is not proof of resolution. Policy or logical topology changes mark violation comparisons incomparable even if coverage is complete. The CLI reports those changes instead of asserting that violations were fixed. Violation fingerprints preserve multiplicity and ignore diagnostic message wording, but rule definition changes conservatively invalidate comparability.
+
+Snapshot and diff return 0 for a complete capture/comparison (even with violations or observed changes), 3 for partial evidence, 2 for execution or format errors. Use check for enforcement. Snapshot version 1 is not a cross-analyzer-version compatibility guarantee; generate both snapshots using the same arch-gate version and review topology/policy changes. Freshness is only verified where configured.
+
 ## Deliberate limits
 
 This is still a PoC.
@@ -291,5 +310,5 @@ This is still a PoC.
 - Call reachability follows statically resolved call targets, a bounded set of known standard callback APIs, and exact concrete bindings for interface-typed receivers. Unknown higher-order function execution and unresolved HTTP-capable interface dispatch are reported as partial evidence; arbitrary interprocedural value flow and runtime DI container resolution are intentionally not inferred.
 - Java endpoint extraction supports explicitly configured JAX-RS repositories, including SCIP-backed interface metadata inheritance across configured repositories. General Java type resolution beyond endpoint implementation relationships and Spring MVC are not implemented yet.
 - Repository relations support direct edges and explicit bounded paths; unrestricted graph reachability and wildcard graph queries are intentionally not implemented.
-- No diff/impact/why graph tooling yet.
+- No impact/why graph tooling yet.
 - The YAML DSL stays intentionally small; semantic complexity belongs in analyzers/facts, not in increasingly programmable YAML.
