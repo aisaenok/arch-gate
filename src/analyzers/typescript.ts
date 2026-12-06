@@ -8,7 +8,7 @@ import type { ScipWorkspace } from "../scip/workspace.js";
 import {
   resolveTypeScriptModuleSpecifierWithScip,
   resolveTypeScriptSymbolAtRange,
-  resolveTypeScriptSymbolOccurrence,
+  resolveTypeScriptValueOccurrence,
   type TypeScriptScipSymbolResolution,
   typeScriptExternalMemberName,
   typeScriptExternalPackageName,
@@ -269,7 +269,7 @@ function scipIdentityForNode(
   const source = node.getSourceFile();
   const range = scipRange(source, node);
   return range
-    ? resolveTypeScriptSymbolOccurrence(index, relativeToRoot(source.fileName, repository.root), range)
+    ? resolveTypeScriptValueOccurrence(index, relativeToRoot(source.fileName, repository.root), range)
     : { status: "missing" };
 }
 
