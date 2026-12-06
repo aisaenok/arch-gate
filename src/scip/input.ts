@@ -24,25 +24,31 @@ function hasScipInput(
 export async function loadScipWorkspace(
   repositories: readonly ResolvedRepository[]
 ): Promise<ScipWorkspace> {
-  const entries: ScipWorkspaceRepository[] = [];
-  const issues = new Map<string, string>();
-
-  for (const repository of repositories.filter(hasScipInput)) {
+  type Loaded = { entry: ScipWorkspaceRepository } | { repositoryId: string; issue: string };
+  const loaded = await Promise.all(repositories.filter(hasScipInput).map(async (repository): Promise<Loaded | undefined> => {
     if (repository.scipFreshness) {
       const result = await verifyScipFreshness(repository);
       if (result.status === "invalid") {
-        issues.set(repository.id, result.message);
-        continue;
+        return { repositoryId: repository.id, issue: result.message };
       }
-      entries.push({ repositoryId: repository.id, repositoryRoot: repository.root, index: result.index });
-    } else if (repository.scipIndexFile) {
-      entries.push({
+      return { entry: { repositoryId: repository.id, repositoryRoot: repository.root, index: result.index } };
+    }
+    if (!repository.scipIndexFile) return undefined;
+    return {
+      entry: {
         repositoryId: repository.id,
         repositoryRoot: repository.root,
         index: await loadScipIndex(repository.scipIndexFile)
-      });
-    }
-  }
+      }
+    };
+  }));
 
+  const entries: ScipWorkspaceRepository[] = [];
+  const issues = new Map<string, string>();
+  for (const result of loaded) {
+    if (!result) continue;
+    if ("entry" in result) entries.push(result.entry);
+    else issues.set(result.repositoryId, result.issue);
+  }
   return new ScipWorkspace(entries, issues);
 }
