@@ -78,6 +78,21 @@ export async function buildArchitectureModel(
     }
 
     if (analysis) {
+      const issue = scipWorkspace.getInputIssue(repository.id);
+      if (issue) {
+        diagnostics.push({
+          severity: "warning",
+          code: "scip-freshness",
+          repositoryId: repository.id,
+          message: issue
+        });
+        if (repository.type === "typescript") {
+          analysis.facts = analysis.facts.filter((fact) => fact.kind === "type-declaration");
+        }
+        analysis.evidence = analysis.evidence.map((item) =>
+          item.factKind === "type-declaration" ? item : { ...item, status: "partial", message: issue }
+        );
+      }
       facts.push(...analysis.facts);
       evidence.push(...analysis.evidence);
       diagnostics.push(...(analysis.diagnostics ?? []));
@@ -93,11 +108,28 @@ export async function buildArchitectureModel(
   };
 }
 
+function includeFreshnessGaps(result: EvaluationResult): EvaluationResult {
+  const freshnessGaps = (result.diagnostics ?? [])
+    .filter((diagnostic) => diagnostic.code === "scip-freshness")
+    .map((diagnostic) => ({
+      rule: "SCIP_FRESHNESS",
+      fact: "scip-index",
+      repositoryId: diagnostic.repositoryId,
+      message: diagnostic.message
+    }));
+  if (freshnessGaps.length === 0) return result;
+  return {
+    ...result,
+    status: result.status === "fail" ? "fail" : "partial",
+    gaps: [...result.gaps, ...freshnessGaps]
+  };
+}
+
 export async function runCheck(
   config: ResolvedGateConfig
 ): Promise<EvaluationResult> {
   const model = await buildArchitectureModel(config);
-  return evaluateRules(model, config.rules, "check");
+  return includeFreshnessGaps(evaluateRules(model, config.rules, "check"));
 }
 
 export async function runPlan(
@@ -109,5 +141,5 @@ export async function runPlan(
     extraAnalysis: analyzeIntent(intent)
   });
 
-  return evaluateRules(model, config.rules, "plan");
+  return includeFreshnessGaps(evaluateRules(model, config.rules, "plan"));
 }

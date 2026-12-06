@@ -73,6 +73,33 @@ If Java syntax cannot be parsed, or a configured Java `sourceDir` is unavailable
 
 A configured SCIP index must contain a document for every source file actually discovered by the Java or TypeScript analyzer. Missing documents degrade SCIP-dependent evidence to `PARTIAL`, while independently established syntax facts may remain. Java also requires an unambiguous method definition occurrence before resolving an unannotated concrete method. A present empty document is not automatically a coverage gap: source files can legitimately have no semantic occurrences. Document coverage does not prove index freshness or completeness of all individual symbol relationships. For supported TypeScript transport expressions, missing or ambiguous required SCIP occurrences degrade `http-call` and `http-reach` evidence to `PARTIAL`. Repeated identical symbols at one range are harmless. In value expressions only, a unique term can be selected when other occurrences represent its merged type declarations (including TypeScript standard-library augmentations across lib files); unrelated identities remain ambiguous. Generic type and module lookup does not use this exception. A static property selection on a known transport base can still be resolved without a separate property occurrence. The checker follows local value flow only after the identifier has a unique SCIP identity. Dynamic expression forms outside the current transport resolver and freshness validation remain separate limitations.
 
+## SCIP index freshness (opt-in)
+
+Configure a manifest and the complete set of indexer inputs for each source repository:
+
+```yaml
+scipIndex: index.scip
+scipFreshness:
+  manifest: index.scip.manifest.json
+  inputs:
+    - src
+    - tsconfig.json
+    - package.json
+    - package-lock.json
+```
+
+All paths are relative to the repository root. Inputs may be files or directories; directories are traversed recursively, without silently skipping files. Keep output files outside input roots. For Java, declare the Java source and generated-source directories, Maven/Gradle configuration, and applicable resolved dependency fingerprints instead. Include every build input affecting the index, including external repository inputs where applicable. The gate does not resolve or lock dependencies itself.
+
+Run the indexer through the producer command (the indexer runs from the configured repository root):
+
+```bash
+arch-gate scip-index --config arch-gate.yml --repository frontend -- scip-typescript index
+```
+
+The command snapshots input paths/content with SHA-256 before and after generation, invalidates the old manifest/index, and writes a new manifest only when the indexer succeeds and the inputs remain unchanged. Every indexed source document must be included among the declared inputs. The manifest binds the exact index bytes, declared roots and file hashes. It is not a cryptographic signature or proof that the indexer is correct.
+
+A configured missing, invalid or stale manifest excludes the index from the SCIP workspace. The gate reports `SCIP_FRESHNESS` and returns `PARTIAL` (unless a confirmed violation already requires `FAIL`). Syntax-derived Java endpoint and TypeScript declaration facts remain available. Legacy configs without `scipFreshness` keep their previous behavior: freshness is not guaranteed. This checks declared input snapshots, not concurrent edits during analysis or undeclared dependencies.
+
 ## TypeScript semantics
 
 The TypeScript analyzer deliberately combines SCIP with a TypeScript `Program` and `TypeChecker`.

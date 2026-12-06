@@ -11,6 +11,7 @@ import type {
   RawGateConfig,
   RepositoryRelation,
   ResolvedGateConfig,
+  ResolvedScipFreshness,
   ResolvedRepository,
   RuleCondition,
   RuleDefinition,
@@ -326,6 +327,30 @@ function validateRule(
   }
 }
 
+function resolveScipFreshness(
+  id: string, root: string, scipIndex: unknown, raw: unknown
+): ResolvedScipFreshness | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof scipIndex !== "string" || scipIndex.trim() === "") {
+    throw new Error(`Repository "${id}" needs scipIndex when scipFreshness is configured`);
+  }
+  if (!raw || typeof raw !== "object") {
+    throw new Error(`Repository "${id}" has invalid scipFreshness`);
+  }
+  const { manifest, inputs } = raw as { manifest?: unknown; inputs?: unknown };
+  if (
+    typeof manifest !== "string" || !manifest.trim() ||
+    !Array.isArray(inputs) || inputs.length === 0 ||
+    inputs.some((item) => typeof item !== "string" || !item.trim())
+  ) {
+    throw new Error(`Repository "${id}" scipFreshness requires a manifest path and non-empty input paths`);
+  }
+  return {
+    manifestFile: path.resolve(root, manifest),
+    inputPaths: [...new Set(inputs.map((item) => path.resolve(root, item)))]
+  };
+}
+
 export async function loadConfig(configFile: string): Promise<ResolvedGateConfig> {
   const absoluteConfig = path.resolve(configFile);
   const configDir = path.dirname(absoluteConfig);
@@ -376,7 +401,8 @@ export async function loadConfig(configFile: string): Promise<ResolvedGateConfig
         httpModules: repository.httpModules ?? ["axios"],
         scipIndexFile: repository.scipIndex
           ? path.resolve(root, repository.scipIndex)
-          : undefined
+          : undefined,
+        scipFreshness: resolveScipFreshness(id, root, repository.scipIndex, repository.scipFreshness)
       };
       continue;
     }
@@ -408,7 +434,8 @@ export async function loadConfig(configFile: string): Promise<ResolvedGateConfig
         frameworks: requireJavaFrameworks(id, repository.frameworks),
         scipIndexFile: repository.scipIndex
           ? path.resolve(root, repository.scipIndex)
-          : undefined
+          : undefined,
+        scipFreshness: resolveScipFreshness(id, root, repository.scipIndex, repository.scipFreshness)
       };
       continue;
     }
