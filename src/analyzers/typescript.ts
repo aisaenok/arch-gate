@@ -3,6 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { operationKey } from "../core/routes.js";
 import type { ScipIndex } from "../scip/index.js";
+import { checkScipDocumentCoverage } from "../scip/coverage.js";
 import type { ScipWorkspace } from "../scip/workspace.js";
 import {
   resolveTypeScriptModuleSpecifierWithScip,
@@ -1206,6 +1207,9 @@ export async function analyzeTypeScriptRepository(
   analysisOptions: TypeScriptAnalysisOptions = {}
 ): Promise<AnalysisResult> {
   const files = await walk(repository.sourceDir);
+  const coverage = analysisOptions.scipIndex
+    ? checkScipDocumentCoverage(analysisOptions.scipIndex, repository.root, files)
+    : undefined;
   const fileSet = new Set(
     files.map((file) => path.resolve(file))
   );
@@ -1905,25 +1909,22 @@ export async function analyzeTypeScriptRepository(
     }
   }
 
-  const importResolutionStatus =
-    unresolvedInternalImports === 0
-      ? "complete"
-      : "partial";
-  const importResolutionMessage =
-    unresolvedInternalImports === 0
-      ? undefined
-      : `${unresolvedInternalImports} relative import(s) lack SCIP module resolution.`;
+  const importIssues: string[] = [];
+  if (coverage?.message) importIssues.push(coverage.message);
+  if (unresolvedInternalImports > 0) {
+    importIssues.push(`${unresolvedInternalImports} relative import(s) lack SCIP module resolution.`);
+  }
 
-  const transportEvidenceStatus =
-    analysisOptions.scipIndex
-      ? "complete"
-      : "partial";
-  const transportEvidenceMessage =
-    analysisOptions.scipIndex
-      ? undefined
-      : "SCIP index is required for TypeScript transport symbol identity.";
+  const importResolutionStatus = importIssues.length === 0 ? "complete" : "partial";
+  const importResolutionMessage = importIssues.length > 0 ? importIssues.join("; ") : undefined;
+
+  const transportEvidenceMessage = !analysisOptions.scipIndex
+    ? "SCIP index is required for TypeScript transport symbol identity."
+    : coverage?.message;
+  const transportEvidenceStatus = transportEvidenceMessage ? "partial" : "complete";
 
   const reachabilityIssues: string[] = [];
+  if (coverage?.message) reachabilityIssues.push(coverage.message);
 
   if (!analysisOptions.scipIndex) {
     reachabilityIssues.push(
@@ -1959,6 +1960,7 @@ export async function analyzeTypeScriptRepository(
       : `${reachabilityIssues.join("; ")}; call reachability facts may be incomplete.`;
 
   const typeProvenanceIssues: string[] = [];
+  if (coverage?.message) typeProvenanceIssues.push(coverage.message);
 
   if (unresolvedTypeProvenance > 0) {
     typeProvenanceIssues.push(
