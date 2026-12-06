@@ -584,7 +584,6 @@ export function evaluateRules(
 
           violations.push({
             rule: rule.id,
-            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, memberEvaluation.details),
             fingerprint: violationFingerprint(rule, condition, fact, scope, topology, relationEvaluation.details),
             message:
               condition.message ?? rule.description,
@@ -629,6 +628,7 @@ export function evaluateRules(
 
           violations.push({
             rule: rule.id,
+            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, memberEvaluation.details),
             message:
               condition.message ?? rule.description,
             source: factField(
