@@ -1,4 +1,5 @@
 import type {
+  Document,
   Occurrence
 } from "@scip-code/scip";
 import type { ScipIndex } from "./index.js";
@@ -41,17 +42,42 @@ function occurrenceRange(
   return undefined;
 }
 
-function sameRange(
-  left: TypeScriptScipSourceRange,
-  right: TypeScriptScipSourceRange
-): boolean {
-  return (
-    left.line === right.line &&
-    left.startCharacter === right.startCharacter &&
-    left.endCharacter === right.endCharacter
-  );
+type RangeSymbols = string | string[];
+type DocumentRangeIndex = Map<string, RangeSymbols>;
+
+// SCIP indexes are immutable snapshots. A document's cache lives only as long as that document.
+const rangesByDocument = new WeakMap<Document, DocumentRangeIndex>();
+
+function rangeKey(range: TypeScriptScipSourceRange): string {
+  return `${range.line}:${range.startCharacter}:${range.endCharacter}`;
 }
 
+function documentRangeIndex(document: Document): DocumentRangeIndex {
+  const cached = rangesByDocument.get(document);
+  if (cached) return cached;
+
+  const ranges: DocumentRangeIndex = new Map();
+  for (const occurrence of document.occurrences) {
+    if (!occurrence.symbol) continue;
+    const range = occurrenceRange(occurrence);
+    if (!range) continue;
+
+    const key = rangeKey(range);
+    const existing = ranges.get(key);
+    if (existing === undefined) {
+      ranges.set(key, occurrence.symbol);
+    } else if (typeof existing === "string") {
+      if (existing !== occurrence.symbol) {
+        ranges.set(key, [existing, occurrence.symbol]);
+      }
+    } else if (!existing.includes(occurrence.symbol)) {
+      existing.push(occurrence.symbol);
+    }
+  }
+
+  rangesByDocument.set(document, ranges);
+  return ranges;
+}
 
 export type TypeScriptScipSymbolResolution =
   | { status: "found"; symbol: string }
@@ -63,15 +89,13 @@ export function resolveTypeScriptSymbolOccurrence(
   sourceFile: string,
   range: TypeScriptScipSourceRange
 ): TypeScriptScipSymbolResolution {
-  const symbols = [...new Set(index.getOccurrences(sourceFile)
-    .filter((occurrence) => {
-      const current = occurrenceRange(occurrence);
-      return !!occurrence.symbol && !!current && sameRange(current, range);
-    })
-    .map((occurrence) => occurrence.symbol))];
-  if (symbols.length === 0) return { status: "missing" };
-  if (symbols.length > 1) return { status: "ambiguous", symbols };
-  return { status: "found", symbol: symbols[0]! };
+  const document = index.getDocument(sourceFile);
+  if (!document) return { status: "missing" };
+
+  const symbols = documentRangeIndex(document).get(rangeKey(range));
+  if (symbols === undefined) return { status: "missing" };
+  if (typeof symbols === "string") return { status: "found", symbol: symbols };
+  return { status: "ambiguous", symbols: [...symbols] };
 }
 
 function isMergedTypeDeclaration(typeSymbol: string, valueSymbol: string): boolean {
