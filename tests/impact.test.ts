@@ -62,7 +62,7 @@ function snapshot(facts: Fact[]): ArchitectureSnapshot {
 }
 
 test("removed contract operation impacts only related generated runtime, backend and transitive consumers", () => {
-  const others = [
+  const others: Fact[] = [
     { ...operation, repositoryId: "other-contract" },
     runtime, endpoint, { ...runtime, repositoryId: "other" },
     { ...runtime, sourceFile: "src/manual.ts", sourceGenerated: false },
@@ -97,7 +97,8 @@ test("paths are independent per snapshot and do not invent mixed-version reachab
   for (const [side, state] of [["before", before], ["after", after]] as const) {
     for (const witness of impact[side]) {
       if (!witness.via || witness.via.reason.kind === "policy-match") continue;
-      assert.ok(state.facts.some(fact => JSON.stringify(fact) === JSON.stringify(witness.via!.reason.kind === "policy-match" ? undefined : witness.via!.reason.fact)));
+      const observed = witness.via.reason.fact;
+      assert.ok(state.facts.some(fact => JSON.stringify(fact) === JSON.stringify(observed)));
     }
   }
   assert.equal(impact.before.some(item => item.node.kind === "file" && item.node.path === "src/end.ts"), false);
