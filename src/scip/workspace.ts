@@ -56,7 +56,8 @@ export class ScipWorkspace {
   >();
 
   constructor(
-    repositories: readonly ScipWorkspaceRepository[]
+    repositories: readonly ScipWorkspaceRepository[],
+    private readonly inputIssues: ReadonlyMap<string, string> = new Map()
   ) {
     for (const repository of repositories) {
       if (
@@ -74,6 +75,10 @@ export class ScipWorkspace {
         repository
       );
     }
+  }
+
+  getInputIssue(repositoryId: string): string | undefined {
+    return this.inputIssues.get(repositoryId);
   }
 
   getIndex(
