@@ -8,6 +8,16 @@ export type GateStatus = "pass" | "fail" | "partial";
 export type RepositoryRelationDirection = "outgoing" | "incoming";
 export type RepositoryRelationQuantifier = "any" | "all";
 
+export interface RawScipFreshness {
+  manifest: string;
+  inputs: string[];
+}
+
+export interface ResolvedScipFreshness {
+  manifestFile: string;
+  inputPaths: string[];
+}
+
 interface RawRepositoryBase {
   type: RepositoryType;
   root: string;
@@ -22,6 +32,7 @@ export interface RawTypeScriptRepository extends RawRepositoryBase {
   allowManualContractTypeDirs?: string[];
   httpModules?: string[];
   scipIndex?: string;
+  scipFreshness?: RawScipFreshness;
 }
 
 export interface RawOpenApiRepository extends RawRepositoryBase {
@@ -34,6 +45,7 @@ export interface RawJavaRepository extends RawRepositoryBase {
   sourceDirs?: string[];
   frameworks?: JavaFramework[];
   scipIndex?: string;
+  scipFreshness?: RawScipFreshness;
 }
 
 export type RawRepositoryConfig =
@@ -130,6 +142,7 @@ export interface ResolvedTypeScriptRepository extends ResolvedRepositoryBase {
   allowManualContractTypeDirs: string[];
   httpModules: string[];
   scipIndexFile?: string;
+  scipFreshness?: ResolvedScipFreshness;
 }
 
 export interface ResolvedOpenApiRepository extends ResolvedRepositoryBase {
@@ -142,6 +155,7 @@ export interface ResolvedJavaRepository extends ResolvedRepositoryBase {
   sourceDirs: string[];
   frameworks: JavaFramework[];
   scipIndexFile?: string;
+  scipFreshness?: ResolvedScipFreshness;
 }
 
 export type ResolvedRepository =
