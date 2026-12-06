@@ -49,7 +49,7 @@ export function javaDefinitionSymbolsAt(
   line: number,
   displayName: string
 ): string[] {
-  return index
+  return [...new Set(index
     .getOccurrences(relativePath)
     .filter(
       (occurrence) =>
@@ -63,7 +63,7 @@ export function javaDefinitionSymbolsAt(
       );
       return information?.displayName === displayName;
     })
-    .map((occurrence) => occurrence.symbol);
+    .map((occurrence) => occurrence.symbol))];
 }
 
 export function javaDefinitionLine(
