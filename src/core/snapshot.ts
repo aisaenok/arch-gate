@@ -61,7 +61,8 @@ function compareStrings(a: string, b: string): number {
 }
 
 function sorted<T>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => compareStrings(canonicalJson(a), canonicalJson(b)));
+  return items.map(value => ({ value, key: canonicalJson(value) }))
+    .sort((a, b) => compareStrings(a.key, b.key)).map(item => item.value);
 }
 
 function repositorySnapshot(repository: ResolvedRepository): SnapshotRepository {
