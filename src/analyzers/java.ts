@@ -4,7 +4,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { parser } from "@lezer/java";
 import { operationKey } from "../core/routes.js";
 import type { ScipIndex } from "../scip/index.js";
-import type { ScipWorkspace } from "../scip/workspace.js";
+import { ScipWorkspace } from "../scip/workspace.js";
 import {
   javaDefinitionLine,
   javaDefinitionSymbolsAt,
@@ -68,7 +68,6 @@ interface ClassInfo {
 }
 
 interface InterfaceEndpointEntry {
-  endpoint: EndpointDraft;
   candidate: JavaInterfaceEndpointCandidate;
 }
 
@@ -395,112 +394,119 @@ function topLevelTypes(
   return result;
 }
 
-async function externalInterfaceEndpoint(
-  interfaceSymbol: string,
-  workspace: ScipWorkspace
-): Promise<
-  | { endpoint: EndpointDraft; repositoryId: string }
-  | { error: string }
-> {
-  const definitionResolution =
-    workspace.resolveDefinition(interfaceSymbol);
+type InterfaceEndpointResolution =
+  | { endpoint?: EndpointDraft; error?: never }
+  | { error: string; endpoint?: never };
 
-  if (definitionResolution.status === "missing") {
+async function resolveInterfaceEndpoint(
+  symbol: string,
+  workspace: ScipWorkspace,
+  repositoryId: string,
+  localFiles: ReadonlyMap<string, ParsedFile>,
+  ancestors: ReadonlySet<string>
+): Promise<InterfaceEndpointResolution> {
+  if (ancestors.has(symbol)) {
+    return { error: `Cyclic SCIP interface relationship at "${symbol}"` };
+  }
+
+  const resolution = workspace.resolveDefinition(symbol);
+  if (resolution.status === "missing") {
+    return { error: `SCIP interface symbol "${symbol}" has no workspace definition` };
+  }
+  if (resolution.status === "ambiguous") {
     return {
-      error:
-        `SCIP interface symbol "${interfaceSymbol}" has no workspace definition`
+      error: `SCIP interface symbol "${symbol}" has definitions in multiple workspace repositories: ${resolution.definitions
+        .map((definition) => definition.repositoryId).join(", ")}`
     };
   }
 
-  if (definitionResolution.status === "ambiguous") {
-    return {
-      error:
-        `SCIP interface symbol "${interfaceSymbol}" has definitions in multiple workspace repositories: ${definitionResolution.definitions
-          .map((definition) => definition.repositoryId)
-          .join(", ")}`
-    };
+  const definition = resolution.definition;
+  const line = javaDefinitionLine(definition.index, symbol);
+  const name = definition.index.getSymbolInformation(symbol)?.displayName;
+  if (line === undefined || !name) {
+    return { error: `SCIP interface symbol "${symbol}" has incomplete definition metadata` };
   }
 
-  const definition = definitionResolution.definition;
-  const definitionLine = javaDefinitionLine(
-    definition.index,
-    interfaceSymbol
-  );
-  const information =
-    definition.index.getSymbolInformation(
-      interfaceSymbol
-    );
-
-  if (
-    definitionLine === undefined ||
-    !information?.displayName
-  ) {
-    return {
-      error:
-        `SCIP interface symbol "${interfaceSymbol}" has incomplete definition metadata`
-    };
+  let file = localFiles.get(definition.absolutePath);
+  if (!file) {
+    if (definition.repositoryId === repositoryId) {
+      return { error: `SCIP interface definition "${definition.document.relativePath}" is outside parsed Java sources` };
+    }
+    let source: string;
+    try {
+      source = await readFile(definition.absolutePath, "utf8");
+    } catch {
+      return { error: `SCIP interface definition "${definition.absolutePath}" is unavailable` };
+    }
+    const root = parser.parse(source).topNode;
+    if (hasParseError(root)) {
+      return { error: `SCIP interface definition "${definition.absolutePath}" could not be parsed` };
+    }
+    file = { file: definition.absolutePath, source, root };
   }
 
-  let source: string;
-  try {
-    source = await readFile(
-      definition.absolutePath,
-      "utf8"
-    );
-  } catch {
-    return {
-      error:
-        `SCIP interface definition "${definition.absolutePath}" is unavailable`
-    };
-  }
-
-  const root = parser.parse(source).topNode;
-  if (hasParseError(root)) {
-    return {
-      error:
-        `SCIP interface definition "${definition.absolutePath}" could not be parsed`
-    };
-  }
-
-  const file: ParsedFile = {
-    file: definition.absolutePath,
-    source,
-    root
-  };
-  const starts = lineStarts(source);
-  const matches: EndpointDraft[] = [];
-
+  const starts = lineStarts(file.source);
+  const matches: Array<{ type: SyntaxNode; method: SyntaxNode }> = [];
   for (const type of topLevelTypes(file)) {
     if (type.kind !== "interface") continue;
-
-    for (const endpoint of directEndpoints(
-      type.node,
-      source
-    )) {
+    for (const method of collectMethodNodeList(type.node)) {
       if (
-        endpoint.methodName ===
-          information.displayName &&
-        lineAt(
-          starts,
-          endpoint.definitionOffset
-        ) === definitionLine
+        methodName(method, file.source) === name &&
+        lineAt(starts, methodDefinitionNode(method)?.from ?? method.from) === line
       ) {
-        matches.push(endpoint);
+        matches.push({ type: type.node, method });
       }
     }
   }
 
   if (matches.length !== 1) {
     return {
-      error:
-        `${definition.document.relativePath}:${definitionLine}: expected one JAX-RS interface endpoint for SCIP symbol "${interfaceSymbol}", found ${matches.length}`
+      error: `${definition.document.relativePath}:${line}: expected one parsed Java interface method for SCIP symbol "${symbol}", found ${matches.length}`
     };
   }
 
-  return {
-    endpoint: matches[0]!,
-    repositoryId: definition.repositoryId
-  };
+  const match = matches[0]!;
+  const endpoint = directEndpoints(match.type, file.source)
+    .find((candidate) => candidate.offset === match.method.from);
+  if (endpoint) return { endpoint };
+
+  const methodAnnotations = annotations(directChild(match.method, "Modifiers"), file.source);
+  if (methodAnnotations.some((annotation) => annotation.name === "Path" || annotation.name === "Consumes" || annotation.name === "Produces")) {
+    return { error: `Unsupported partial JAX-RS metadata on SCIP interface method "${symbol}"` };
+  }
+
+  return resolveInterfaceTargets(
+    definition.index.getImplementationTargets(symbol),
+    workspace,
+    repositoryId,
+    localFiles,
+    new Set([...ancestors, symbol])
+  );
+}
+
+async function resolveInterfaceTargets(
+  symbols: readonly string[],
+  workspace: ScipWorkspace,
+  repositoryId: string,
+  localFiles: ReadonlyMap<string, ParsedFile>,
+  ancestors: ReadonlySet<string> = new Set()
+): Promise<InterfaceEndpointResolution> {
+  const endpoints = new Map<string, EndpointDraft>();
+  for (const symbol of symbols) {
+    const result = await resolveInterfaceEndpoint(
+      symbol, workspace, repositoryId, localFiles, ancestors
+    );
+    if (result.error !== undefined) return { error: result.error };
+    if (result.endpoint) {
+      const endpoint = result.endpoint;
+      endpoints.set(JSON.stringify([endpoint.method, endpoint.path, endpoint.operationId]), endpoint);
+    }
+  }
+
+  if (endpoints.size > 1) {
+    return { error: `Conflicting inherited JAX-RS metadata for SCIP targets: ${symbols.join(", ")}` };
+  }
+  return { endpoint: endpoints.values().next().value };
 }
 
 function endpointFacts(
@@ -602,6 +608,7 @@ export async function analyzeJavaRepository(
 
   const interfaceEndpointEntries: InterfaceEndpointEntry[] = [];
   const classes: ClassInfo[] = [];
+  const interfaces: ClassInfo[] = [];
 
   for (const file of parsedFiles) {
     for (const type of topLevelTypes(file)) {
@@ -612,6 +619,7 @@ export async function analyzeJavaRepository(
           type.node,
           file.source
         );
+        interfaces.push({ name, file, methodNodes: collectMethodNodeList(type.node), directEndpoints: endpoints });
         const starts = lineStarts(file.source);
         const sourceFile = relativeToRoot(
           file.file,
@@ -620,7 +628,6 @@ export async function analyzeJavaRepository(
 
         for (const endpoint of endpoints) {
           interfaceEndpointEntries.push({
-            endpoint,
             candidate: {
               interfaceSourceFile: sourceFile,
               interfaceDefinitionLine: lineAt(
@@ -683,7 +690,7 @@ export async function analyzeJavaRepository(
           method: SyntaxNode;
         }> = [];
 
-        for (const info of classes) {
+        for (const info of [...classes, ...interfaces]) {
           if (
             relativeToRoot(
               info.file.file,
@@ -719,100 +726,51 @@ export async function analyzeJavaRepository(
           continue;
         }
 
-        const match = matches[0]!;
-        const inherited =
-          scipInheritedByClass.get(match.info) ?? [];
-
-        inherited.push({
-          ...entry.endpoint,
-          className: match.info.name,
-          offset: match.method.from,
-          definitionOffset:
-            methodDefinitionNode(match.method)?.from ??
-            match.method.from
-        });
-        scipInheritedByClass.set(match.info, inherited);
       }
     }
-  }
 
+    const workspace = options.scipWorkspace ?? new ScipWorkspace([{
+      repositoryId: repository.id,
+      repositoryRoot: repository.root,
+      index: options.scipIndex
+    }]);
+    const localFiles = new Map(parsedFiles.map((file) => [file.file, file]));
 
-  if (options.scipIndex) {
     for (const info of classes) {
-      const sourceFile = relativeToRoot(
-        info.file.file,
-        repository.root
-      );
+      const sourceFile = relativeToRoot(info.file.file, repository.root);
       const starts = lineStarts(info.file.source);
 
       for (const method of info.methodNodes) {
+        if (info.directEndpoints.some((endpoint) => endpoint.offset === method.from)) continue;
         const definition = methodDefinitionNode(method);
-        const definitionLine = lineAt(
-          starts,
-          definition?.from ?? method.from
+        const definitionLine = lineAt(starts, definition?.from ?? method.from);
+        const symbols = javaDefinitionSymbolsAt(
+          options.scipIndex, sourceFile, definitionLine, methodName(method, info.file.source)
         );
-        const name = methodName(
-          method,
-          info.file.source
-        );
-        const implementationSymbols =
-          javaDefinitionSymbolsAt(
-            options.scipIndex,
-            sourceFile,
-            definitionLine,
-            name
-          );
-
-        for (const implementationSymbol of
-          implementationSymbols) {
-          for (const interfaceSymbol of
-            options.scipIndex.getImplementationTargets(
-              implementationSymbol
-            )) {
-            const localInterface =
-              options.scipIndex.getDefiningDocument(
-                interfaceSymbol
-              );
-            if (localInterface) {
-              continue;
-            }
-
-            if (!options.scipWorkspace) {
-              scipResolutionFailures.push(
-                `${sourceFile}:${definitionLine}: SCIP workspace is required to resolve external interface "${interfaceSymbol}"`
-              );
-              continue;
-            }
-
-            const external =
-              await externalInterfaceEndpoint(
-                interfaceSymbol,
-                options.scipWorkspace
-              );
-
-            if ("error" in external) {
-              scipResolutionFailures.push(
-                `${sourceFile}:${definitionLine}: ${external.error}`
-              );
-              continue;
-            }
-
-            const inherited =
-              scipInheritedByClass.get(info) ?? [];
-
-            inherited.push({
-              ...external.endpoint,
-              className: info.name,
-              offset: method.from,
-              definitionOffset:
-                definition?.from ?? method.from
-            });
-            scipInheritedByClass.set(
-              info,
-              inherited
-            );
-          }
+        const targets = [...new Set(symbols.flatMap(
+          (symbol) => [...options.scipIndex!.getImplementationTargets(symbol)]
+        ))];
+        if (targets.length === 0) continue;
+        if (symbols.length !== 1) {
+          scipResolutionFailures.push(`${sourceFile}:${definitionLine}: ambiguous SCIP implementation method definition`);
+          continue;
         }
+
+        const result = await resolveInterfaceTargets(targets, workspace, repository.id, localFiles);
+        if (result.error !== undefined) {
+          scipResolutionFailures.push(`${sourceFile}:${definitionLine}: ${result.error}`);
+          continue;
+        }
+        if (!result.endpoint) continue;
+
+        const inherited = scipInheritedByClass.get(info) ?? [];
+        inherited.push({
+          ...result.endpoint,
+          className: info.name,
+          offset: method.from,
+          definitionOffset: definition?.from ?? method.from
+        });
+        scipInheritedByClass.set(info, inherited);
       }
     }
   }
