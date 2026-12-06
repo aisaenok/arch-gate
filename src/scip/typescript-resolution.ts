@@ -53,22 +53,34 @@ function sameRange(
 }
 
 
+export type TypeScriptScipSymbolResolution =
+  | { status: "found"; symbol: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; symbols: string[] };
+
+export function resolveTypeScriptSymbolOccurrence(
+  index: ScipIndex,
+  sourceFile: string,
+  range: TypeScriptScipSourceRange
+): TypeScriptScipSymbolResolution {
+  const symbols = [...new Set(index.getOccurrences(sourceFile)
+    .filter((occurrence) => {
+      const current = occurrenceRange(occurrence);
+      return !!occurrence.symbol && !!current && sameRange(current, range);
+    })
+    .map((occurrence) => occurrence.symbol))];
+  if (symbols.length === 0) return { status: "missing" };
+  if (symbols.length > 1) return { status: "ambiguous", symbols };
+  return { status: "found", symbol: symbols[0]! };
+}
+
 export function resolveTypeScriptSymbolAtRange(
   index: ScipIndex,
   sourceFile: string,
   range: TypeScriptScipSourceRange
 ): string | undefined {
-  return index
-    .getOccurrences(sourceFile)
-    .find((occurrence) => {
-      const current = occurrenceRange(occurrence);
-      return (
-        !!occurrence.symbol &&
-        !!current &&
-        sameRange(current, range)
-      );
-    })
-    ?.symbol;
+  const resolution = resolveTypeScriptSymbolOccurrence(index, sourceFile, range);
+  return resolution.status === "found" ? resolution.symbol : undefined;
 }
 
 export function typeScriptExternalPackageName(
