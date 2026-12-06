@@ -2,7 +2,7 @@
 import path from "node:path";
 import { loadIntent } from "./analyzers/intent.js";
 import { loadConfig } from "./config/load.js";
-import { runCheck, runPlan, runSnapshot } from "./engine.js";
+import { runCheck, runPlan, runSnapshot, explainRule } from "./engine.js";
 import { report } from "./report.js";
 import { applyBaseline, createBaseline, readBaseline, writeBaseline, pruneBaseline } from "./core/baseline.js";
 import { generateFreshScipIndex } from "./scip/freshness.js";
@@ -23,7 +23,7 @@ interface CliOptions {
 
 function usage(): never {
   console.error(
-    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate impact --before <file> --after <file> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
+    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate impact --before <file> --after <file> [--format text|json]\n  arch-gate explain --config <file> --rule <id> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
   );
   process.exit(2);
 }
@@ -216,8 +216,41 @@ async function impactCommand(argv: string[]): Promise<void> {
   process.exitCode = impact.status === "partial" ? 3 : 0;
 }
 
+async function explainCommand(argv: string[]): Promise<void> {
+  const options = namedOptions(argv, ["--config", "--rule", "--format"]);
+  const configFile = options.get("--config");
+  const rule = options.get("--rule");
+  const format = options.get("--format") ?? "text";
+  if (!configFile || !rule || (format !== "text" && format !== "json")) usage();
+  const explanation = await explainRule(await loadConfig(configFile), rule);
+  const { result, trace } = explanation;
+  if (format === "json") {
+    console.log(JSON.stringify(explanation, null, 2));
+  } else {
+    console.log(`Architecture Explain: ${trace.rule.id} — ${trace.rule.description}`);
+    console.log(`Raw gate status: ${result.status.toUpperCase()}`);
+    console.log(`Selector: ${JSON.stringify(trace.rule.select)}; selected facts: ${trace.selectedFactCount}`);
+    console.log("Selector evidence: " + JSON.stringify(trace.selectorEvidence));
+    for (const gap of trace.selectorGaps) console.log("Selector gap: " + gap.message);
+    for (const decision of trace.decisions) {
+      console.log(`${decision.status.toUpperCase()} assertion #${decision.assertionIndex + 1}: ${JSON.stringify(decision.assertion)}`);
+      console.log("  Fact: " + JSON.stringify(decision.fact));
+      console.log("  Actual: " + (JSON.stringify(decision.actualValue) ?? "(absent)"));
+      if (decision.proof) console.log("  Proof: " + JSON.stringify(decision.proof));
+      for (const gap of decision.gaps) console.log("  Gap: " + gap.message);
+      if (decision.violation) console.log("  Violation fingerprint: " + decision.violation.fingerprint);
+    }
+    for (const gap of result.gaps.filter(gap => gap.rule === "SCIP_FRESHNESS")) console.log("Freshness gap: " + gap.message);
+  }
+  process.exitCode = exitCode(result);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === "explain") {
+    await explainCommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === "impact") {
     await impactCommand(argv.slice(1));
     return;
