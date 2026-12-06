@@ -14,6 +14,7 @@ export function report(
           ok: result.status === "pass",
           status: result.status,
           violations: result.violations,
+          baseline: result.baseline,
           gaps: result.gaps,
           diagnostics: result.diagnostics ?? []
         },
@@ -48,6 +49,16 @@ export function report(
       violation.details ?? {}
     )) {
       console.error(`${key}: ${value}`);
+    }
+  }
+
+  if (result.baseline) {
+    console.log(`Baseline: ${result.baseline.accepted.length} accepted, ${result.baseline.unused.reduce((n, entry) => n + entry.count, 0)} unused violation(s)`);
+    for (const violation of result.baseline.accepted) {
+      console.log(`- ACCEPTED ${violation.rule}: ${violation.source ?? "(no source)"}${violation.target ? " -> " + violation.target : ""}`);
+    }
+    for (const entry of result.baseline.unused) {
+      console.log(`- UNUSED ${entry.rule}: ${entry.source ?? "(no source)"} (${entry.count})`);
     }
   }
 
