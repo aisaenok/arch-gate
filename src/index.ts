@@ -7,6 +7,7 @@ import { report } from "./report.js";
 import { applyBaseline, createBaseline, readBaseline, writeBaseline, pruneBaseline } from "./core/baseline.js";
 import { generateFreshScipIndex } from "./scip/freshness.js";
 import { diffSnapshots, readSnapshot, snapshotCoverage, writeSnapshot } from "./core/snapshot.js";
+import { analyzeImpact, type ImpactNode } from "./core/impact.js";
 import type {
   EvaluationResult,
   OutputFormat
@@ -22,7 +23,7 @@ interface CliOptions {
 
 function usage(): never {
   console.error(
-    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
+    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate impact --before <file> --after <file> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
   );
   process.exit(2);
 }
@@ -179,8 +180,48 @@ async function diffCommand(argv: string[]): Promise<void> {
   process.exitCode = diff.status === "partial" ? 3 : 0;
 }
 
+function impactNodeLabel(node: ImpactNode): string {
+  const name = node.kind === "file" ? node.path : node.kind === "operation" ? node.operationKey : node.name;
+  return `${node.repositoryId}:${node.kind}:${name}`;
+}
+
+async function impactCommand(argv: string[]): Promise<void> {
+  const options = namedOptions(argv, ["--before", "--after", "--format"]);
+  const beforeFile = options.get("--before");
+  const afterFile = options.get("--after");
+  const format = options.get("--format") ?? "text";
+  if (!beforeFile || !afterFile || (format !== "text" && format !== "json")) usage();
+  const [before, after] = await Promise.all([readSnapshot(beforeFile), readSnapshot(afterFile)]);
+  const impact = analyzeImpact(before, after);
+  if (format === "json") {
+    console.log(JSON.stringify(impact, null, 2));
+  } else {
+    console.log(`Architecture Impact: ${impact.status.toUpperCase()} (potential impact)`);
+    console.log("Affected repositories: " + (impact.affectedRepositories.join(", ") || "(none observed)"));
+    for (const seed of impact.seeds) {
+      console.log(`Changed ${impactNodeLabel(seed.node)}: +${seed.added.reduce((n, item) => n + item.count, 0)} -${seed.removed.reduce((n, item) => n + item.count, 0)} facts`);
+    }
+    for (const side of ["before", "after"] as const) {
+      console.log(`Impact (${side} snapshot):`);
+      for (const witness of impact[side]) {
+        if (!witness.via) continue;
+        const reason = witness.via.reason;
+        const label = reason.kind === "policy-match" ? `policy-match ${reason.ruleId}` : reason.kind;
+        console.log(`  ${impactNodeLabel(witness.via.from)} -> ${impactNodeLabel(witness.node)} [${label}; distance ${witness.distance}]`);
+      }
+      for (const issue of impact.coverage[side]) console.log(`coverage (${side}): ${issue}`);
+    }
+    for (const limitation of impact.limitations) console.log(limitation);
+  }
+  process.exitCode = impact.status === "partial" ? 3 : 0;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === "impact") {
+    await impactCommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === "snapshot") {
     await snapshotCommand(argv.slice(1));
     return;
