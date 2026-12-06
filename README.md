@@ -319,6 +319,18 @@ Nodes are repository-qualified files, contract operations and contract schemas. 
 
 This is potential architectural impact, not a Git source diff or prediction of runtime behavior. Multiple operations in one file can conservatively affect the same dependents. Unchanged facts with changed implementation bodies are not detected. Schema field changes are not represented by the current contract-schema fact. External dependencies, unmodeled Java call paths and arbitrary dependency semantics are not inferred. Repository configuration, topology or rule changes are flagged for separate review rather than guessed. Incomplete evidence or unmappable changed facts produce PARTIAL (exit 3); complete analysis of the supported graph returns 0. Check remains the enforcement command.
 
+## Explain rule evaluation
+
+```bash
+arch-gate explain --config arch-gate.yml --rule API003 --format json
+```
+
+Explain runs the same check evaluator against current sources/indexes and collects a trace only for the selected check/both-scope rule. The full raw gate result and its normal exit status are retained; other rules can still fail, and global freshness gaps are included. Baseline acceptance is deliberately not applied.
+
+The trace contains the rule and selector, count of selected facts, selector evidence and gaps, each selected fact, assertion index and definition, actual field value, pass/fail/partial decision, proof and associated violation fingerprint. Membership proof records scoped candidate counts and actual matching facts, related/matching/missing/unknown repositories for relation quantifiers, and relevant evidence. Repository-role and existence assertions record the observed repository and roles. An absent value is distinguishable from JSON null. A rule selecting zero facts is explicit, rather than inventing a passing condition evaluation.
+
+Proof collection is opt-in and does not change policy semantics or violation fingerprints. One selected rule per invocation bounds output; large rules can still produce substantial traces. This is rule-level evidence, not an automatic code fix or reconstruction of every compiler/SCIP decision. Only check scope is supported by this command.
+
 ## Deliberate limits
 
 This is still a PoC.
@@ -327,5 +339,5 @@ This is still a PoC.
 - Call reachability follows statically resolved call targets, a bounded set of known standard callback APIs, and exact concrete bindings for interface-typed receivers. Unknown higher-order function execution and unresolved HTTP-capable interface dispatch are reported as partial evidence; arbitrary interprocedural value flow and runtime DI container resolution are intentionally not inferred.
 - Java endpoint extraction supports explicitly configured JAX-RS repositories, including SCIP-backed interface metadata inheritance across configured repositories. General Java type resolution beyond endpoint implementation relationships and Spring MVC are not implemented yet.
 - Repository relations support direct edges and explicit bounded paths; unrestricted graph reachability and wildcard graph queries are intentionally not implemented.
-- No dedicated why/explain command yet. Impact witnesses explain graph paths, not all rule evaluation decisions.
+- Explain exposes check rule decisions and observed evidence, not full analyzer internals.
 - The YAML DSL stays intentionally small; semantic complexity belongs in analyzers/facts, not in increasingly programmable YAML.
