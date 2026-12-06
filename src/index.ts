@@ -2,10 +2,11 @@
 import path from "node:path";
 import { loadIntent } from "./analyzers/intent.js";
 import { loadConfig } from "./config/load.js";
-import { runCheck, runPlan } from "./engine.js";
+import { runCheck, runPlan, runSnapshot } from "./engine.js";
 import { report } from "./report.js";
 import { applyBaseline, createBaseline, readBaseline, writeBaseline, pruneBaseline } from "./core/baseline.js";
 import { generateFreshScipIndex } from "./scip/freshness.js";
+import { diffSnapshots, readSnapshot, snapshotCoverage, writeSnapshot } from "./core/snapshot.js";
 import type {
   EvaluationResult,
   OutputFormat
@@ -21,7 +22,7 @@ interface CliOptions {
 
 function usage(): never {
   console.error(
-    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
+    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
   );
   process.exit(2);
 }
@@ -40,7 +41,7 @@ function parseArgs(argv: string[]): CliOptions {
     if (arg === "--config") {
       configFile = rest[++i];
     } else if (arg === "--baseline" && command === "check" && !baselineFile) {
-      baselineFile = argv[++i];
+      baselineFile = rest[++i];
       if (!baselineFile || baselineFile.startsWith("--")) usage();
     } else if (arg === "--format") {
       const value = rest[++i];
@@ -119,8 +120,75 @@ async function baselineCommand(argv: string[]): Promise<void> {
   console.log(`Baseline ${action === "create" ? "created" : "pruned"}: ${baseline.entries.reduce((n, entry) => n + entry.count, 0)} accepted violation(s)`);
 }
 
+function namedOptions(argv: string[], allowed: string[]): Map<string, string> {
+  const values = new Map<string, string>();
+  for (let i = 0; i < argv.length; i += 2) {
+    const key = argv[i]!;
+    const value = argv[i + 1];
+    if (!allowed.includes(key) || values.has(key) || !value || value.startsWith("--")) usage();
+    values.set(key, value);
+  }
+  return values;
+}
+
+async function snapshotCommand(argv: string[]): Promise<void> {
+  const options = namedOptions(argv, ["--config", "--output"]);
+  const configFile = options.get("--config");
+  const output = options.get("--output");
+  if (!configFile || !output) usage();
+  const config = await loadConfig(configFile);
+  const snapshot = await runSnapshot(config);
+  await writeSnapshot(output, snapshot);
+  const issues = snapshotCoverage(snapshot);
+  console.log(`Snapshot: ${snapshot.facts.length} fact(s), ${snapshot.violations.length} raw violation(s); ${issues.length ? "PARTIAL" : "COMPLETE"}`);
+  for (const issue of issues) console.error(issue);
+  process.exitCode = issues.length ? 3 : 0;
+}
+
+async function diffCommand(argv: string[]): Promise<void> {
+  const options = namedOptions(argv, ["--before", "--after", "--format"]);
+  const beforeFile = options.get("--before");
+  const afterFile = options.get("--after");
+  const format = options.get("--format") ?? "text";
+  if (!beforeFile || !afterFile || (format !== "text" && format !== "json")) usage();
+  const [before, after] = await Promise.all([readSnapshot(beforeFile), readSnapshot(afterFile)]);
+  const diff = diffSnapshots(before, after);
+  if (format === "json") {
+    console.log(JSON.stringify(diff, null, 2));
+  } else {
+    console.log(`Architecture Diff: ${diff.status.toUpperCase()}`);
+    console.log("Violation comparison: " + diff.violationComparison.toUpperCase());
+    if (diff.status === "partial" || diff.violationComparison === "incomparable") {
+      console.log("Observed deltas are not proof of resolved violations.");
+    }
+    for (const key of ["repositories", "relations", "rules", "facts", "violations", "gaps"] as const) {
+      const delta = diff[key];
+      const sum = (items: readonly { count: number }[]) => items.reduce((n, item) => n + item.count, 0);
+      console.log(`${key}: +${sum(delta.added)} -${sum(delta.removed)}`);
+      for (const item of delta.added) console.log(`  +${item.count} ${JSON.stringify(item.value)}`);
+      for (const item of delta.removed) console.log(`  -${item.count} ${JSON.stringify(item.value)}`);
+    }
+    console.log(`evidence: +${diff.evidence.added.length} -${diff.evidence.removed.length} ~${diff.evidence.changed.length}`);
+    for (const item of diff.evidence.added) console.log("  + " + JSON.stringify(item));
+    for (const item of diff.evidence.removed) console.log("  - " + JSON.stringify(item));
+    for (const item of diff.evidence.changed) console.log("  ~ " + JSON.stringify(item));
+    for (const side of ["before", "after"] as const) {
+      for (const issue of diff.coverage[side]) console.log(`coverage (${side}): ${issue}`);
+    }
+  }
+  process.exitCode = diff.status === "partial" ? 3 : 0;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === "snapshot") {
+    await snapshotCommand(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "diff") {
+    await diffCommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === "baseline") {
     await baselineCommand(argv.slice(1));
     return;
