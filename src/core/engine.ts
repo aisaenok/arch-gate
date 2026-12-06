@@ -1,6 +1,8 @@
 import type {
   ArchitectureModel,
   CoverageGap,
+  ConditionProof,
+  RuleTrace,
   EvaluationResult,
   Fact,
   RuleCondition,
@@ -30,6 +32,7 @@ interface ConditionEvaluation {
   status: ConditionStatus;
   gaps?: CoverageGap[];
   details?: Record<string, string>;
+  proof?: ConditionProof;
 }
 
 function ruleApplies(
@@ -220,7 +223,8 @@ function genericMemberCondition(
   model: ArchitectureModel,
   rule: RuleDefinition,
   fact: Fact,
-  condition: RuleCondition
+  condition: RuleCondition,
+  trace = false
 ): ConditionEvaluation | undefined {
   const selector = condition.memberOf;
 
@@ -236,6 +240,7 @@ function genericMemberCondition(
   });
 
   let repositoryIds: Set<string> | undefined;
+  let proof: ConditionProof | undefined;
 
   if (selector.repositoryMatch) {
     const currentRepository =
@@ -273,14 +278,23 @@ function genericMemberCondition(
     );
   }
 
-  const matching = candidates.some(
-    (candidate) =>
-      candidate[selector.field] === value
-  );
+  const matches = trace ? candidates.filter(candidate => candidate[selector.field] === value) : undefined;
+  const matching = matches ? matches.length > 0 : candidates.some(candidate => candidate[selector.field] === value);
+  if (trace) {
+    proof = {
+      candidateCount: candidates.length,
+      matchingFacts: matches,
+      matchingRepositories: [...new Set((matches ?? []).map(candidate => String(candidate.repositoryId ?? "")))].filter(Boolean).sort(),
+      relatedRepositories: repositoryIds ? [...repositoryIds].sort() : undefined,
+      evidence: model.evidence.filter(item => item.factKind === selector.fact &&
+        (!repositoryIds || repositoryIds.has(item.repositoryId)))
+    };
+  }
 
   if (matching) {
     return {
-      status: condition.not ? "fail" : "pass"
+      status: condition.not ? "fail" : "pass",
+      proof
     };
   }
 
@@ -290,6 +304,7 @@ function genericMemberCondition(
     if (repositoryIds.size === 0) {
       return {
         status: "partial",
+        proof,
         gaps: [
           {
             rule: rule.id,
@@ -345,6 +360,7 @@ function genericMemberCondition(
 
       return {
         status: "partial",
+        proof,
         gaps
       };
     }
@@ -353,6 +369,7 @@ function genericMemberCondition(
   if (unknownRepositories.length > 0) {
     return {
       status: "partial",
+      proof: proof ? { ...proof, unknownRepositories: [...unknownRepositories].sort() } : undefined,
       gaps: unknownRepositories.map(
         (repositoryId) =>
           evidenceGap(
@@ -366,7 +383,8 @@ function genericMemberCondition(
   }
 
   return {
-    status: condition.not ? "pass" : "fail"
+    status: condition.not ? "pass" : "fail",
+    proof
   };
 }
 
@@ -374,7 +392,8 @@ function relationCondition(
   model: ArchitectureModel,
   rule: RuleDefinition,
   fact: Fact,
-  condition: RuleCondition
+  condition: RuleCondition,
+  trace = false
 ): ConditionEvaluation | undefined {
   const selector = condition.memberOf;
   const relation = selector?.repositoryRelation;
@@ -422,11 +441,12 @@ function relationCondition(
     };
   }
 
-  const { matching } = relatedMemberMatches(
+  const { matching, matchingFacts, candidateCount } = relatedMemberMatches(
     model,
     fact,
     condition.field,
-    selector
+    selector,
+    trace
   );
   const quantifier = relation.quantifier ?? "any";
 
@@ -492,9 +512,21 @@ function relationCondition(
     condition.not
   );
 
+  const proof: ConditionProof | undefined = trace ? {
+    quantifier,
+    candidateCount,
+    matchingFacts,
+    relatedRepositories: [...related].sort(),
+    matchingRepositories: [...matching].sort(),
+    missingRepositories: [...related].filter(id => !matching.has(id)).sort(),
+    unknownRepositories: [...unknown].sort(),
+    evidence: model.evidence.filter(item => item.factKind === selector.fact && related.has(item.repositoryId))
+  } : undefined;
+
   if (finalStatus === "partial") {
     return {
       status: "partial",
+      proof,
       gaps: [...unknown].map((repositoryId) =>
         evidenceGap(
           model,
@@ -508,6 +540,7 @@ function relationCondition(
 
   return {
     status: finalStatus,
+    proof,
     details: {
       quantifier,
       relatedRepositories: [...related].join(","),
@@ -535,7 +568,9 @@ function addUniqueGaps(
 export function evaluateRules(
   model: ArchitectureModel,
   rules: RuleDefinition[],
-  scope: RuleScope
+  scope: RuleScope,
+  onRuleTrace?: (trace: RuleTrace) => void,
+  traceRuleId?: string
 ): EvaluationResult {
   const violations: Violation[] = [];
   const topology = {
@@ -551,120 +586,55 @@ export function evaluateRules(
   for (const rule of rules) {
     if (!ruleApplies(rule, scope)) continue;
 
-    addUniqueGaps(
-      gaps,
-      seenGaps,
-      baseCoverageGaps(model, rule)
-    );
-
+    const selectorGaps = baseCoverageGaps(model, rule);
+    addUniqueGaps(gaps, seenGaps, selectorGaps);
     const facts = selectFacts(model, rule.select);
+    const tracing = !!onRuleTrace && (!traceRuleId || traceRuleId === rule.id);
+    const repositoryIds = tracing ? repositoryIdsForSelector(model, rule.select) : undefined;
+    const trace: RuleTrace | undefined = tracing ? {
+      rule,
+      scope,
+      selectedFactCount: facts.length,
+      selectorEvidence: model.evidence.filter(item => item.factKind === rule.select.fact &&
+        (!repositoryIds || repositoryIds.has(item.repositoryId))),
+      selectorGaps,
+      decisions: []
+    } : undefined;
 
     for (const fact of facts) {
-      for (const condition of rule.assert) {
-        const relationEvaluation = relationCondition(
-          model,
-          rule,
-          fact,
-          condition
-        );
-
-        if (relationEvaluation) {
-          if (relationEvaluation.status === "partial") {
-            addUniqueGaps(
-              gaps,
-              seenGaps,
-              relationEvaluation.gaps ?? []
-            );
-            continue;
-          }
-
-          if (relationEvaluation.status === "pass") {
-            continue;
-          }
-
-          violations.push({
+      for (const [assertionIndex, condition] of rule.assert.entries()) {
+        const evaluation: ConditionEvaluation = relationCondition(model, rule, fact, condition, tracing)
+          ?? genericMemberCondition(model, rule, fact, condition, tracing)
+          ?? { status: evaluateCondition(model, fact, condition) ? "pass" : "fail" };
+        const status = evaluation.status;
+        let violation: Violation | undefined;
+        if (status === "partial") {
+          addUniqueGaps(gaps, seenGaps, evaluation.gaps ?? []);
+        } else if (status === "fail") {
+          violation = {
             rule: rule.id,
-            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, relationEvaluation.details),
-            message:
-              condition.message ?? rule.description,
-            source: factField(
-              fact,
-              rule.sourceField
-            ),
-            target: factField(
-              fact,
-              rule.targetField
-            ),
-            details: {
-              fact: fact.kind,
-              field: condition.field,
-              ...(relationEvaluation.details ?? {})
-            }
+            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, evaluation.details),
+            message: condition.message ?? rule.description,
+            source: factField(fact, rule.sourceField),
+            target: factField(fact, rule.targetField),
+            details: { fact: fact.kind, field: condition.field, ...(evaluation.details ?? {}) }
+          };
+          violations.push(violation);
+        }
+        if (trace) {
+          const value = fact[condition.field];
+          const repository = typeof value === "string" && (condition.hasRole !== undefined || condition.repositoryExists !== undefined)
+            ? { id: value, exists: model.repositories[value] !== undefined, roles: model.repositories[value]?.roles ?? [] }
+            : undefined;
+          trace.decisions.push({
+            fact, assertion: condition, assertionIndex, actualValue: value,
+            status, proof: evaluation.proof ?? (repository ? { repository } : undefined),
+            gaps: evaluation.gaps ?? [], violation
           });
-          continue;
         }
-
-        const memberEvaluation =
-          genericMemberCondition(
-            model,
-            rule,
-            fact,
-            condition
-          );
-
-        if (memberEvaluation) {
-          if (memberEvaluation.status === "partial") {
-            addUniqueGaps(
-              gaps,
-              seenGaps,
-              memberEvaluation.gaps ?? []
-            );
-            continue;
-          }
-
-          if (memberEvaluation.status === "pass") {
-            continue;
-          }
-
-          violations.push({
-            rule: rule.id,
-            fingerprint: violationFingerprint(rule, condition, fact, scope, topology, memberEvaluation.details),
-            message:
-              condition.message ?? rule.description,
-            source: factField(
-              fact,
-              rule.sourceField
-            ),
-            target: factField(
-              fact,
-              rule.targetField
-            ),
-            details: {
-              fact: fact.kind,
-              field: condition.field
-            }
-          });
-          continue;
-        }
-
-        if (evaluateCondition(model, fact, condition)) {
-          continue;
-        }
-
-        violations.push({
-          rule: rule.id,
-          fingerprint: violationFingerprint(rule, condition, fact, scope, topology),
-          message:
-            condition.message ?? rule.description,
-          source: factField(fact, rule.sourceField),
-          target: factField(fact, rule.targetField),
-          details: {
-            fact: fact.kind,
-            field: condition.field
-          }
-        });
       }
     }
+    if (trace) onRuleTrace!(trace);
   }
 
   return {
