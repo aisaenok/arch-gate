@@ -19,7 +19,7 @@ interface CliOptions {
 
 function usage(): never {
   console.error(
-    `Usage:\n  arch-gate check --config <file> [--format text|json]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
+    `Usage:\n  arch-gate check --config <file> [--format text|json]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
   );
   process.exit(2);
 }
