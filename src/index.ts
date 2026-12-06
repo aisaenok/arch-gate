@@ -40,7 +40,7 @@ function parseArgs(argv: string[]): CliOptions {
     if (arg === "--config") {
       configFile = rest[++i];
     } else if (arg === "--baseline" && command === "check" && !baselineFile) {
-      baselineFile = argv[++i];
+      baselineFile = rest[++i];
       if (!baselineFile || baselineFile.startsWith("--")) usage();
     } else if (arg === "--format") {
       const value = rest[++i];
