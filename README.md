@@ -317,7 +317,7 @@ Impact analysis uses changed facts as seeds and traces potential dependents thro
 
 Nodes are repository-qualified files, contract operations and contract schemas. The report lists direct added/removed fact counts, affected repositories, and a shortest witness from a changed node for each reachable dependent. Each witness contains the preceding node and the actual fact or rule match. The before/after graphs are traversed independently, so paths never combine edges that did not coexist. Cycles are safe; one deterministic shortest witness per node is retained, not all possible paths.
 
-This is potential architectural impact, not a Git source diff or prediction of runtime behavior. Multiple operations in one file can conservatively affect the same dependents. Unchanged facts with changed implementation bodies are not detected. Schema field changes are not represented by the current contract-schema fact. External dependencies, unmodeled Java call paths and arbitrary dependency semantics are not inferred. Repository configuration, topology or rule changes are flagged for separate review rather than guessed. Incomplete evidence or unmappable changed facts produce PARTIAL (exit 3); complete analysis of the supported graph returns 0. Check remains the enforcement command.
+This is potential architectural impact, not a Git source diff or prediction of runtime behavior. Multiple operations in one file can conservatively affect the same dependents. Unchanged facts with changed implementation bodies are not detected. Schema field changes are represented by independent contract-schema-shape facts; named schema reference edges propagate their potential impact. External dependencies, unmodeled Java call paths and arbitrary dependency semantics are not inferred. Repository configuration, topology or rule changes are flagged for separate review rather than guessed. Incomplete evidence or unmappable changed facts produce PARTIAL (exit 3); complete analysis of the supported graph returns 0. Check remains the enforcement command.
 
 ## Explain rule evaluation
 
@@ -347,9 +347,23 @@ Unresolved computed callable access is PARTIAL rather than proof of a non-transp
 
 ## Contract and endpoint evidence hardening
 
-OpenAPI extraction checks the supported 3.0/3.1 document profile: version, info, paths, operation objects/responses, operation IDs and schema containers. Malformed inputs fail with an error; this is not full OpenAPI schema validation. Local JSON Pointer Path Item references are followed, using the consuming path for the operation key. Unresolved, external, cyclic and ambiguous references degrade contract-operation evidence to PARTIAL; no external file or network resolution is attempted. Independent known operations remain available. Schema evidence covers names only; schema shape and nested reference semantics are not yet modeled.
+OpenAPI extraction checks the supported 3.0/3.1 document profile: version, info, paths, operation objects/responses, operation IDs and schema containers. Malformed inputs fail with an error; this is not full OpenAPI schema validation. Local JSON Pointer Path Item references are followed, using the consuming path for the operation key. Unresolved, external, cyclic and ambiguous references degrade contract-operation evidence to PARTIAL; no external file or network resolution is attempted. Independent known operations remain available. Identity evidence covers names and operation identities; independent shape evidence is described below.
 
 Java @Path extraction accepts complete simple string literals, including the named value form. Constants, concatenations, escaped literals and other unsupported expressions produce PARTIAL endpoint evidence and omit the affected route rather than guessing it. Directly annotated methods with unknown paths cannot fall back to inherited routes. Recursive source directory read errors are propagated to source discovery evidence. Existing SCIP interface inheritance remains supported. Full annotation identity, Java constant evaluation, nested resource/subresource routing, and arbitrary framework semantics remain outside this bounded implementation.
+
+## Contract shape coverage
+
+The OpenAPI analyzer emits independent facts in addition to the existing identity facts:
+
+| Fact | Meaning |
+| --- | --- |
+| contract-schema-shape | Named schema and versioned SHA-256 structural fingerprint |
+| contract-operation-shape | Operation key and versioned fingerprint of the operation object and Path Item parameters |
+| contract-schema-reference | Named schema dependency of a schema or operation in the same contract repository |
+
+The fingerprint algorithm sha256-v1 sorts object keys, preserves array order, and includes OpenAPI version and JSON Schema dialect metadata. It hashes the full extracted structure, including descriptions/examples; this is conservative structural change detection, not semantic equivalence or breaking-change classification. Named schema references are kept as edges rather than transitively expanded into every operation hash. Other supported local named component references (e.g. a response or parameter) contribute their content to the owner's fingerprint and are traversed to discover named schema dependencies. Recursive named schemas are supported without expansion.
+
+Unresolved/external references, nested JSON pointers, resource/dynamic reference semantics, non-JSON or cyclic YAML values and traversal limits yield partial shape/reference evidence. The scanner conservatively recognizes reference keywords in traversed objects; arbitrary example/extension data can therefore trigger partial evidence. No remote fetching occurs. Known identity facts remain independent; check rules based only on operation/schema identities preserve existing semantics and fingerprints. Snapshot/Diff/Impact require the new evidence, so pre-feature snapshots compare as PARTIAL; regenerate both snapshots with the same version. Shape changes propagate along schema reference edges and existing scoped policy matches into frontend/backend dependents. No automatic proof of DTO compatibility between TypeScript, OpenAPI and Java is claimed. Global security/server settings, implicit discriminator mappings, runtime behavior and arbitrary schema equivalence are not modeled by this fingerprint.
 
 ## Deliberate limits
 
