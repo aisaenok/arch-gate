@@ -10,13 +10,16 @@ import { selectFacts } from "./selectors.js";
 export interface RelatedMemberMatches {
   related: Set<string> | undefined;
   matching: Set<string>;
+  matchingFacts?: Fact[];
+  candidateCount?: number;
 }
 
 export function relatedMemberMatches(
   model: ArchitectureModel,
   current: Fact,
   field: string,
-  selector: MemberOfSelector
+  selector: MemberOfSelector,
+  trace = false
 ): RelatedMemberMatches {
   const relation = selector.repositoryRelation;
   if (!relation) {
@@ -32,6 +35,7 @@ export function relatedMemberMatches(
     relation
   );
   const matching = new Set<string>();
+  const matchingFacts: Fact[] | undefined = trace ? [] : undefined;
 
   if (!related || related.size === 0) {
     return { related, matching };
@@ -44,22 +48,25 @@ export function relatedMemberMatches(
     where: selector.where
   });
 
+  let candidateCount = 0;
   for (const candidate of candidates) {
     const candidateRepository =
       candidate[relation.candidateField];
 
     if (
       typeof candidateRepository !== "string" ||
-      !related.has(candidateRepository) ||
-      candidate[selector.field] !== value
+      !related.has(candidateRepository)
     ) {
       continue;
     }
+    candidateCount++;
+    if (candidate[selector.field] !== value) continue;
 
     matching.add(candidateRepository);
+    matchingFacts?.push(candidate);
   }
 
-  return { related, matching };
+  return { related, matching, matchingFacts, candidateCount: trace ? candidateCount : undefined };
 }
 
 function memberOf(

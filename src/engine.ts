@@ -15,7 +15,9 @@ import type {
   Fact,
   FactEvidence,
   ResolvedGateConfig,
-  EvaluationResult
+  EvaluationResult,
+  EvaluationTrace,
+  RuleTrace
 } from "./core/model.js";
 
 export interface BuildModelOptions {
@@ -124,6 +126,16 @@ function includeFreshnessGaps(result: EvaluationResult): EvaluationResult {
     status: result.status === "fail" ? "fail" : "partial",
     gaps: [...result.gaps, ...freshnessGaps]
   };
+}
+
+export async function explainRule(config: ResolvedGateConfig, ruleId: string): Promise<EvaluationTrace> {
+  const rule = config.rules.find(candidate => candidate.id === ruleId);
+  if (!rule || rule.scope === "plan") throw new Error(`Unknown check rule "${ruleId}"`);
+  const model = await buildArchitectureModel(config);
+  let trace: RuleTrace | undefined;
+  const result = includeFreshnessGaps(evaluateRules(model, config.rules, "check", value => { trace = value; }, ruleId));
+  if (!trace) throw new Error(`No evaluation trace for rule "${ruleId}"`);
+  return { result, trace };
 }
 
 export async function runSnapshot(config: ResolvedGateConfig): Promise<ArchitectureSnapshot> {

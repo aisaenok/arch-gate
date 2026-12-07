@@ -247,6 +247,43 @@ export interface EvaluationResult {
   diagnostics?: AnalysisDiagnostic[];
 }
 
+export interface ConditionProof {
+  candidateCount?: number;
+  matchingFacts?: Fact[];
+  relatedRepositories?: string[];
+  matchingRepositories?: string[];
+  missingRepositories?: string[];
+  unknownRepositories?: string[];
+  quantifier?: RepositoryRelationQuantifier;
+  evidence?: FactEvidence[];
+  repository?: { id: string; exists: boolean; roles: string[] };
+}
+
+export interface ConditionTrace {
+  fact: Fact;
+  assertion: RuleCondition;
+  assertionIndex: number;
+  actualValue?: FactValue;
+  status: GateStatus;
+  proof?: ConditionProof;
+  gaps: CoverageGap[];
+  violation?: Violation;
+}
+
+export interface RuleTrace {
+  rule: RuleDefinition;
+  scope: RuleScope;
+  selectedFactCount: number;
+  selectorEvidence: FactEvidence[];
+  selectorGaps: CoverageGap[];
+  decisions: ConditionTrace[];
+}
+
+export interface EvaluationTrace {
+  result: EvaluationResult;
+  trace: RuleTrace;
+}
+
 export interface ArchitectureIntent {
   apiCalls?: Array<{
     consumer: string;
