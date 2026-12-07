@@ -68,7 +68,7 @@ function scanShape(document: ObjectValue, value: unknown): ShapeResult {
         // Named components are the supported reference boundary. Nested pointers can change resource scope.
         const target = tokens?.length === 3 && tokens[0] === "components" && typeof ref === "string"
           ? localPointer(document, ref) : undefined;
-        if (!tokens || (!record(target) && typeof target !== "boolean")) {
+        if (!tokens || (!record(target) && !(tokens[1] === "schemas" && String(document.openapi).startsWith("3.1.") && typeof target === "boolean"))) {
           issues.add("unresolved or unsupported component reference: " + String(ref));
         } else if (tokens[1] === "schemas") {
           schemas.add(tokens[2]!);
@@ -109,7 +109,7 @@ export class ContractShapes {
     const issues = owner.kind === "schema" ? this.schemaIssues : this.operationIssues;
     for (const issue of result.issues) issues.push(`${owner.kind} ${owner.key}: ${issue}`);
     if (result.hash) {
-      const identity = owner.kind === "schema" ? { name: owner.key } : { operationKey: owner.key };
+      const identity: Record<string, string> = owner.kind === "schema" ? { name: owner.key } : { operationKey: owner.key };
       this.facts.push({
         kind: owner.kind === "schema" ? "contract-schema-shape" : "contract-operation-shape",
         repositoryId: this.repositoryId, ...identity,
