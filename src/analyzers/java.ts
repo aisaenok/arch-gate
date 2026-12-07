@@ -77,12 +77,7 @@ function relativeToRoot(file: string, root: string): string {
 }
 
 async function walkJava(directory: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+  const entries = await readdir(directory, { withFileTypes: true });
 
   const files: string[] = [];
 
@@ -169,13 +164,10 @@ function decodeJavaString(raw: string): string {
     .replace(/\\\\/g, "\\");
 }
 
-function stringLiterals(text: string): string[] {
-  const result: string[] = [];
-  const pattern = /"(?:\\.|[^"\\])*"/g;
-  for (const match of text.matchAll(pattern)) {
-    result.push(decodeJavaString(match[0]));
-  }
-  return result;
+// Accept only a complete simple literal, not the first string inside a Java expression.
+function literalPath(text: string): string | undefined {
+  const match = text.match(/^@\s*(?:[A-Za-z_$][\w$]*\.)*Path\s*\(\s*(?:value\s*=\s*)?"([^"\\\r\n]*)"\s*\)$/);
+  return match?.[1];
 }
 
 function parseAnnotation(text: string): AnnotationInfo | undefined {
@@ -197,7 +189,7 @@ function parseAnnotation(text: string): AnnotationInfo | undefined {
 
   return {
     name: nameMatch[1],
-    value: stringLiterals(text)[0],
+    value: nameMatch[1] === "Path" ? literalPath(text) : undefined,
     attributes
   };
 }
@@ -347,14 +339,18 @@ function collectMethodNodeList(
 
 function directEndpoints(
   typeNode: SyntaxNode,
-  source: string
+  source: string,
+  reportIssue: (message: string) => void
 ): EndpointDraft[] {
   const modifiers = directChild(typeNode, "Modifiers");
   const classAnnotations = annotations(modifiers, source);
-  const classPath =
-    classAnnotations.find((annotation) => annotation.name === "Path")
-      ?.value ?? "";
+  const classPathAnnotation = classAnnotations.find(annotation => annotation.name === "Path");
   const className = definitionName(typeNode, source);
+  if (classPathAnnotation && classPathAnnotation.value === undefined) {
+    reportIssue(`${className}: unresolved class @Path expression`);
+    return [];
+  }
+  const classPath = classPathAnnotation?.value ?? "";
 
   const body =
     directChild(typeNode, "ClassBody") ??
@@ -364,6 +360,12 @@ function directEndpoints(
   const endpoints: EndpointDraft[] = [];
   for (const child of directChildren(body)) {
     if (child.name !== "MethodDeclaration") continue;
+    const pathAnnotation = annotations(directChild(child, "Modifiers"), source)
+      .find(annotation => annotation.name === "Path");
+    if (pathAnnotation && pathAnnotation.value === undefined) {
+      reportIssue(`${className}.${methodName(child, source)}: unresolved method @Path expression`);
+      continue;
+    }
     const endpoint = endpointFromMethod(
       child,
       className,
@@ -467,8 +469,10 @@ async function resolveInterfaceEndpoint(
   }
 
   const match = matches[0]!;
-  const endpoint = directEndpoints(match.type, file.source)
+  const pathIssues: string[] = [];
+  const endpoint = directEndpoints(match.type, file.source, issue => pathIssues.push(issue))
     .find((candidate) => candidate.offset === match.method.from);
+  if (pathIssues.length) return { error: pathIssues.join("; ") };
   if (endpoint) return { endpoint };
 
   const methodAnnotations = annotations(directChild(match.method, "Modifiers"), file.source);
@@ -610,15 +614,18 @@ export async function analyzeJavaRepository(
   const interfaceEndpointEntries: InterfaceEndpointEntry[] = [];
   const classes: ClassInfo[] = [];
   const interfaces: ClassInfo[] = [];
+  const pathFailures: string[] = [];
 
   for (const file of parsedFiles) {
+    const reportIssue = (issue: string) => pathFailures.push(`${relativeToRoot(file.file, repository.root)}: ${issue}`);
     for (const type of topLevelTypes(file)) {
       const name = definitionName(type.node, file.source);
 
       if (type.kind === "interface") {
         const endpoints = directEndpoints(
           type.node,
-          file.source
+          file.source,
+          reportIssue
         );
         interfaces.push({ name, file, methodNodes: collectMethodNodeList(type.node), directEndpoints: endpoints });
         const starts = lineStarts(file.source);
@@ -648,7 +655,8 @@ export async function analyzeJavaRepository(
         methodNodes: collectMethodNodeList(type.node),
         directEndpoints: directEndpoints(
           type.node,
-          file.source
+          file.source,
+          reportIssue
         )
       });
     }
@@ -747,7 +755,9 @@ export async function analyzeJavaRepository(
       const starts = lineStarts(info.file.source);
 
       for (const method of info.methodNodes) {
-        if (info.directEndpoints.some((endpoint) => endpoint.offset === method.from)) continue;
+        const methodAnnotations = annotations(directChild(method, "Modifiers"), info.file.source);
+        if (methodAnnotations.some(annotation => HTTP_ANNOTATIONS.has(annotation.name))) continue;
+        if (methodAnnotations.some(annotation => annotation.name === "Path" && annotation.value === undefined)) continue;
         const definition = methodDefinitionNode(method);
         const definitionLine = lineAt(starts, definition?.from ?? method.from);
         const symbols = javaDefinitionSymbolsAt(
@@ -816,6 +826,7 @@ export async function analyzeJavaRepository(
   const evidenceFailures = [
     ...sourceDirFailures,
     ...parseFailures,
+    ...pathFailures,
     ...scipResolutionFailures
   ];
 
