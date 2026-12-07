@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
+import { validateConfigShape } from "./shape.js";
 import {
   assertFactField,
   assertKnownFactKind
@@ -84,19 +85,19 @@ function validateRelations(
       );
     }
 
-    if (!repositories[relation.from]) {
+    if (!Object.hasOwn(repositories, relation.from)) {
       throw new Error(
         `Relation "${relation.type}" references unknown source repository "${relation.from}"`
       );
     }
 
-    if (!repositories[relation.to]) {
+    if (!Object.hasOwn(repositories, relation.to)) {
       throw new Error(
         `Relation "${relation.type}" references unknown target repository "${relation.to}"`
       );
     }
 
-    const key = `${relation.type}|${relation.from}|${relation.to}`;
+    const key = JSON.stringify([relation.type, relation.from, relation.to]);
     if (seen.has(key)) {
       throw new Error(
         `Duplicate repository relation "${relation.type}": ${relation.from} -> ${relation.to}`
@@ -354,7 +355,8 @@ function resolveScipFreshness(
 export async function loadConfig(configFile: string): Promise<ResolvedGateConfig> {
   const absoluteConfig = path.resolve(configFile);
   const configDir = path.dirname(absoluteConfig);
-  const raw = parse(await readFile(absoluteConfig, "utf8")) as RawGateConfig;
+  const raw: unknown = parse(await readFile(absoluteConfig, "utf8"));
+  validateConfigShape(raw);
 
   if (!raw.repositories || Object.keys(raw.repositories).length === 0) {
     throw new Error("Config must define at least one repository");
