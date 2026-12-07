@@ -345,6 +345,12 @@ Recognized HTTP calls retain their facts even when their method or path is unkno
 
 Unresolved computed callable access is PARTIAL rather than proof of a non-transport call. Static bracket access on known transports retains the existing provenance rule; otherwise a unique SCIP member identity is required. This is intentionally conservative and is not a general JavaScript alias/value-flow analysis.
 
+## Contract and endpoint evidence hardening
+
+OpenAPI extraction checks the supported 3.0/3.1 document profile: version, info, paths, operation objects/responses, operation IDs and schema containers. Malformed inputs fail with an error; this is not full OpenAPI schema validation. Local JSON Pointer Path Item references are followed, using the consuming path for the operation key. Unresolved, external, cyclic and ambiguous references degrade contract-operation evidence to PARTIAL; no external file or network resolution is attempted. Independent known operations remain available. Schema evidence covers names only; schema shape and nested reference semantics are not yet modeled.
+
+Java @Path extraction accepts complete simple string literals, including the named value form. Constants, concatenations, escaped literals and other unsupported expressions produce PARTIAL endpoint evidence and omit the affected route rather than guessing it. Directly annotated methods with unknown paths cannot fall back to inherited routes. Recursive source directory read errors are propagated to source discovery evidence. Existing SCIP interface inheritance remains supported. Full annotation identity, Java constant evaluation, nested resource/subresource routing, and arbitrary framework semantics remain outside this bounded implementation.
+
 ## Deliberate limits
 
 This is still a PoC.
