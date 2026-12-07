@@ -32,6 +32,7 @@ async function parseDocument(file: string): Promise<DocumentObject> {
   if (typeof document.openapi !== "string" || !/^3\.[01]\.\d+$/.test(document.openapi)) {
     throw new Error("Invalid or unsupported OpenAPI version (expected 3.0.x or 3.1.x)");
   }
+  if (Object.hasOwn(document, "jsonSchemaDialect")) nonempty(document.jsonSchemaDialect, "jsonSchemaDialect");
   const info = object(document.info, "info");
   nonempty(info.title, "info.title");
   nonempty(info.version, "info.version");
