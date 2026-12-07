@@ -68,7 +68,7 @@ interface TransportBinding {
 type TransportResolution =
   | { status: "transport"; binding: TransportBinding }
   | { status: "not-transport" }
-  | { status: "missing" | "ambiguous" };
+  | { status: "missing" | "ambiguous" | "unsupported-access" };
 
 interface HttpCallRecord {
   fact: Fact;
@@ -393,19 +393,28 @@ function resolveTransportExpression(
         binding: { ...base.binding, importedName: expression.name.text }
       };
     }
-    if (base.status === "missing" || base.status === "ambiguous") return base;
+    if (base.status !== "not-transport") return base;
     return identity.status === "missing" ? { status: "missing" } : { status: "not-transport" };
   }
 
-  if (
-    ts.isElementAccessExpression(expression) &&
-    expression.argumentExpression &&
-    ts.isStringLiteral(expression.argumentExpression)
-  ) {
+  if (ts.isElementAccessExpression(expression)) {
+    const key = expression.argumentExpression;
+    if (!key || (!ts.isStringLiteral(key) && !ts.isNoSubstitutionTemplateLiteral(key))) {
+      // A computed callable may select a transport; absence of a match is not proof of absence.
+      return { status: "unsupported-access" };
+    }
+    const identity = scipIdentityForNode(key, repository, scipIndex);
+    if (identity.status === "ambiguous") return { status: "ambiguous" };
+    if (identity.status === "found") {
+      const direct = transportBindingFromSymbol(identity.symbol, repository, key.text);
+      if (direct) return { status: "transport", binding: direct };
+    }
     const base = resolve(expression.expression);
-    return base.status === "transport"
-      ? { status: "transport", binding: { ...base.binding, importedName: expression.argumentExpression.text } }
-      : base;
+    if (base.status === "transport") {
+      return { status: "transport", binding: { ...base.binding, importedName: key.text } };
+    }
+    if (base.status !== "not-transport") return base;
+    return identity.status === "found" ? base : { status: "unsupported-access" };
   }
 
   return { status: "not-transport" };
@@ -452,49 +461,45 @@ function staticPath(
   return undefined;
 }
 
-function objectProperty(
-  object: ts.ObjectLiteralExpression,
-  name: string
-): ts.Expression | undefined {
-  for (const property of object.properties) {
-    if (!ts.isPropertyAssignment(property)) continue;
-    const propertyName =
-      ts.isIdentifier(property.name) ||
-      ts.isStringLiteral(property.name)
-        ? property.name.text
-        : undefined;
-    if (propertyName === name) {
-      return property.initializer;
+type PropertyResolution =
+  | { status: "absent" | "unknown" }
+  | { status: "value"; expression: ts.Expression };
+
+function objectProperty(object: ts.ObjectLiteralExpression, name: string): PropertyResolution {
+  // Later assignments override earlier ones; unresolved spreads and computed keys may override too.
+  for (let i = object.properties.length - 1; i >= 0; i--) {
+    const property = object.properties[i]!;
+    if (ts.isSpreadAssignment(property)) return { status: "unknown" };
+    const key = property.name;
+    let propertyName: string | undefined;
+    if (key && (ts.isIdentifier(key) || ts.isStringLiteral(key) || ts.isNumericLiteral(key))) {
+      propertyName = key.text;
+    } else if (key && ts.isComputedPropertyName(key) &&
+      (ts.isStringLiteral(key.expression) || ts.isNoSubstitutionTemplateLiteral(key.expression) || ts.isNumericLiteral(key.expression))) {
+      propertyName = key.expression.text;
     }
+    if (propertyName === undefined) return { status: "unknown" };
+    if (propertyName !== name) continue;
+    if (ts.isPropertyAssignment(property)) return { status: "value", expression: property.initializer };
+    return { status: "unknown" };
+  }
+  return { status: "absent" };
+}
+
+function methodFromOptions(options: ts.ObjectLiteralExpression): string | undefined {
+  const method = objectProperty(options, "method");
+  if (method.status === "absent") return "GET";
+  if (method.status === "value" &&
+      (ts.isStringLiteral(method.expression) || ts.isNoSubstitutionTemplateLiteral(method.expression))) {
+    return method.expression.text.toUpperCase() || undefined;
   }
   return undefined;
 }
 
-function stringValue(
-  expression: ts.Expression | undefined
-): string | undefined {
-  if (
-    expression &&
-    (ts.isStringLiteral(expression) ||
-      ts.isNoSubstitutionTemplateLiteral(expression))
-  ) {
-    return expression.text;
-  }
-  return undefined;
-}
-
-function fetchMethod(call: ts.CallExpression): string {
+function fetchMethod(call: ts.CallExpression): string | undefined {
   const options = call.arguments[1];
-  if (
-    options &&
-    ts.isObjectLiteralExpression(options)
-  ) {
-    return (
-      stringValue(objectProperty(options, "method")) ??
-      "GET"
-    ).toUpperCase();
-  }
-  return "GET";
+  if (!options) return "GET";
+  return ts.isObjectLiteralExpression(options) ? methodFromOptions(options) : undefined;
 }
 
 function moduleSpecifierScipRange(
@@ -1443,6 +1448,8 @@ export async function analyzeTypeScriptRepository(
           transportResolution?.status === "ambiguous"
         ) {
           transportIdentityGaps.push(`${source}: ${transportResolution.status} SCIP transport identity`);
+        } else if (transportResolution?.status === "unsupported-access") {
+          transportIdentityGaps.push(`${source}: unresolved computed callable access`);
         }
         const transportBinding = transportResolution?.status === "transport"
           ? transportResolution.binding
@@ -1479,14 +1486,9 @@ export async function analyzeTypeScriptRepository(
               )
             ) {
               const config = node.arguments[0];
-              method = (
-                stringValue(
-                  objectProperty(config, "method")
-                ) ?? "GET"
-              ).toUpperCase();
-              requestPath = staticPath(
-                objectProperty(config, "url")
-              );
+              method = methodFromOptions(config);
+              const url = objectProperty(config, "url");
+              requestPath = url.status === "value" ? staticPath(url.expression) : undefined;
             }
           }
         }
@@ -1883,7 +1885,7 @@ export async function analyzeTypeScriptRepository(
   }
   if (coverage?.message) transportIssues.push(coverage.message);
   if (transportIdentityGaps.length > 0) {
-    transportIssues.push(`${transportIdentityGaps.length} call site(s) have unresolved SCIP transport identity: ${transportIdentityGaps.slice(0, 3).join("; ")}`);
+    transportIssues.push(`${transportIdentityGaps.length} call site(s) have unresolved transport identity or callable access: ${transportIdentityGaps.slice(0, 3).join("; ")}`);
   }
   const transportEvidenceMessage = transportIssues.length ? transportIssues.join("; ") : undefined;
   const transportEvidenceStatus = transportEvidenceMessage ? "partial" : "complete";
