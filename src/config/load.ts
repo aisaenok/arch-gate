@@ -115,6 +115,23 @@ function validateRelations(
   return result;
 }
 
+const BOOLEAN_FIELDS = new Set([
+  "operationKeyKnown", "sourceGenerated", "directHttpAllowed", "resolved", "internal",
+  "throughGeneratedRuntime", "sourceDirectHttpAllowed", "definesShape", "contractTypeProvenance"
+]);
+const REPOSITORY_FIELDS = new Set(["repositoryId", "consumerRepositoryId", "providerRepositoryId", "sourceRepositoryId"]);
+
+function validateRepositoryField(kind: string, field: string, context: string): void {
+  assertFactField(kind, field, context);
+  if (!REPOSITORY_FIELDS.has(field)) throw new Error(`${context} field "${field}" must identify a repository`);
+}
+
+function validateEquality(kind: string, field: string, value: unknown, context: string): void {
+  assertFactField(kind, field, context);
+  const expected = BOOLEAN_FIELDS.has(field) ? "boolean" : field === "argumentIndex" ? "number" : "string";
+  if (typeof value !== expected) throw new Error(`${context} equals for "${field}" must be a ${expected}`);
+}
+
 function validateSelector(
   ruleId: string,
   selector: RuleSelector,
@@ -123,11 +140,11 @@ function validateSelector(
   assertKnownFactKind(selector.fact, context);
 
   for (const role of selector.repositoryRoles ?? []) {
-    assertFactField(selector.fact, role.field, context);
+    validateRepositoryField(selector.fact, role.field, context);
   }
 
   for (const condition of selector.where ?? []) {
-    assertFactField(selector.fact, condition.field, context);
+    validateEquality(selector.fact, condition.field, condition.equals, context);
   }
 }
 
@@ -142,11 +159,11 @@ function validateMemberOf(
   assertFactField(selector.fact, selector.field, context);
 
   for (const role of selector.repositoryRoles ?? []) {
-    assertFactField(selector.fact, role.field, context);
+    validateRepositoryField(selector.fact, role.field, context);
   }
 
   for (const condition of selector.where ?? []) {
-    assertFactField(selector.fact, condition.field, context);
+    validateEquality(selector.fact, condition.field, condition.equals, context);
   }
 
   if (selector.repositoryMatch && selector.repositoryRelation) {
@@ -156,8 +173,8 @@ function validateMemberOf(
   }
 
   if (selector.repositoryMatch) {
-    assertFactField(selector.fact, selector.repositoryMatch.sourceField, context);
-    assertFactField(currentFact, selector.repositoryMatch.currentField, context);
+    validateRepositoryField(selector.fact, selector.repositoryMatch.sourceField, context);
+    validateRepositoryField(currentFact, selector.repositoryMatch.currentField, context);
   }
 
   if (selector.repositoryRelation) {
@@ -244,12 +261,12 @@ function validateMemberOf(
       );
     }
 
-    assertFactField(
+    validateRepositoryField(
       currentFact,
       relation.currentField,
       `${context} repositoryRelation.currentField`
     );
-    assertFactField(
+    validateRepositoryField(
       selector.fact,
       relation.candidateField,
       `${context} repositoryRelation.candidateField`
@@ -276,7 +293,10 @@ function validateCondition(
     );
   }
 
-  assertFactField(factKind, condition.field, `Rule "${ruleId}"`);
+  const context = `Rule "${ruleId}"`;
+  assertFactField(factKind, condition.field, context);
+  if (Object.hasOwn(condition, "equals")) validateEquality(factKind, condition.field, condition.equals, context);
+  if (condition.hasRole !== undefined || condition.repositoryExists !== undefined) validateRepositoryField(factKind, condition.field, context);
 
   if (condition.memberOf) {
     validateMemberOf(
