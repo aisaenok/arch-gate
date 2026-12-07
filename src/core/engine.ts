@@ -40,6 +40,7 @@ function ruleApplies(
   scope: RuleScope
 ): boolean {
   const ruleScope = rule.scope ?? "both";
+  if (!["check", "plan", "both"].includes(ruleScope)) throw new Error(`Rule "${rule.id}" has invalid scope "${ruleScope}"`);
   return ruleScope === "both" || ruleScope === scope;
 }
 
@@ -77,48 +78,47 @@ function repositoryIdsForSelector(
   );
 }
 
+// Intent evidence is global; repository analyzers have one expected producer per repository.
+function expectedEvidenceRepositories(model: ArchitectureModel, selector: RuleSelector): Set<string> | undefined {
+  const roleIds = repositoryIdsForSelector(model, selector);
+  if (!isKnownFactKind(selector.fact)) return roleIds;
+  const producer = FACT_DEFINITIONS[selector.fact].producer;
+  if (producer === "intent") return new Set(["@intent"]);
+  return new Set(Object.values(model.repositories)
+    .filter(repository => repository.type === producer && (!roleIds || roleIds.has(repository.id)))
+    .map(repository => repository.id));
+}
+
+function relevantEvidence(model: ArchitectureModel, factKind: string, repositoryIds?: Set<string>) {
+  const producer = isKnownFactKind(factKind) ? FACT_DEFINITIONS[factKind].producer : undefined;
+  return model.evidence.filter(item => item.factKind === factKind &&
+    (!producer || item.producer === producer) &&
+    (!repositoryIds || repositoryIds.has(item.repositoryId)));
+}
+
 function selectorCoverage(
   model: ArchitectureModel,
   rule: RuleDefinition,
   selector: RuleSelector
 ): CoverageGap[] {
-  const repositoryIds = repositoryIdsForSelector(
-    model,
-    selector
-  );
-  let evidence = model.evidence.filter(
-    (item) => item.factKind === selector.fact
-  );
-
-  if (repositoryIds) {
-    evidence = evidence.filter((item) =>
-      repositoryIds.has(item.repositoryId)
-    );
+  const repositoryIds = expectedEvidenceRepositories(model, selector);
+  const evidence = relevantEvidence(model, selector.fact, repositoryIds);
+  if (repositoryIds?.size === 0 || (!repositoryIds && evidence.length === 0)) {
+    return [{
+      rule: rule.id, fact: selector.fact,
+      message: repositoryIds?.size === 0
+        ? `No configured repository matches the producer and roles required by fact "${selector.fact}".`
+        : `No analyzer evidence exists for fact "${selector.fact}".`
+    }];
   }
-
-  if (evidence.length === 0) {
-    return [
-      {
-        rule: rule.id,
-        fact: selector.fact,
-        message:
-          repositoryIds && repositoryIds.size === 0
-            ? `No configured repository matches the roles required by fact "${selector.fact}".`
-            : `No analyzer evidence exists for fact "${selector.fact}".`
-      }
-    ];
-  }
-
-  return evidence
-    .filter((item) => item.status !== "complete")
-    .map((item) => ({
-      rule: rule.id,
-      fact: selector.fact,
-      repositoryId: item.repositoryId,
-      message:
-        item.message ??
-        `Evidence for fact "${selector.fact}" is ${item.status}.`
-    }));
+  const missing = [...(repositoryIds ?? [])].filter(id => !evidence.some(item => item.repositoryId === id));
+  return [
+    ...missing.map(id => evidenceGap(model, rule, selector.fact, id)),
+    ...evidence.filter(item => item.status !== "complete").map(item => ({
+      rule: rule.id, fact: selector.fact, repositoryId: item.repositoryId,
+      message: item.message ?? `Evidence for fact "${selector.fact}" is ${item.status}.`
+    }))
+  ];
 }
 
 function baseCoverageGaps(
@@ -163,11 +163,7 @@ function evidenceIsComplete(
   ) {
     return true;
   }
-  const evidence = model.evidence.filter(
-    (item) =>
-      item.factKind === factKind &&
-      item.repositoryId === repositoryId
-  );
+  const evidence = relevantEvidence(model, factKind, new Set([repositoryId]));
 
   return (
     evidence.length > 0 &&
@@ -181,11 +177,7 @@ function evidenceGap(
   factKind: string,
   repositoryId: string
 ): CoverageGap {
-  const evidence = model.evidence.filter(
-    (item) =>
-      item.factKind === factKind &&
-      item.repositoryId === repositoryId
-  );
+  const evidence = relevantEvidence(model, factKind, new Set([repositoryId]));
 
   if (evidence.length === 0) {
     return {
@@ -268,14 +260,7 @@ function genericMemberCondition(
         ] === currentRepository
     );
   } else {
-    repositoryIds = repositoryIdsForSelector(
-      model,
-      {
-        fact: selector.fact,
-        repositoryRoles: selector.repositoryRoles,
-        where: selector.where
-      }
-    );
+    repositoryIds = expectedEvidenceRepositories(model, selector);
   }
 
   const matches = trace ? candidates.filter(candidate => candidate[selector.field] === value) : undefined;
@@ -286,8 +271,7 @@ function genericMemberCondition(
       matchingFacts: matches,
       matchingRepositories: [...new Set((matches ?? []).map(candidate => String(candidate.repositoryId ?? "")))].filter(Boolean).sort(),
       relatedRepositories: repositoryIds ? [...repositoryIds].sort() : undefined,
-      evidence: model.evidence.filter(item => item.factKind === selector.fact &&
-        (!repositoryIds || repositoryIds.has(item.repositoryId)))
+      evidence: relevantEvidence(model, selector.fact, repositoryIds)
     };
   }
 
@@ -520,7 +504,7 @@ function relationCondition(
     matchingRepositories: [...matching].sort(),
     missingRepositories: [...related].filter(id => !matching.has(id)).sort(),
     unknownRepositories: [...unknown].sort(),
-    evidence: model.evidence.filter(item => item.factKind === selector.fact && related.has(item.repositoryId))
+    evidence: relevantEvidence(model, selector.fact, related)
   } : undefined;
 
   if (finalStatus === "partial") {
@@ -590,13 +574,12 @@ export function evaluateRules(
     addUniqueGaps(gaps, seenGaps, selectorGaps);
     const facts = selectFacts(model, rule.select);
     const tracing = !!onRuleTrace && (!traceRuleId || traceRuleId === rule.id);
-    const repositoryIds = tracing ? repositoryIdsForSelector(model, rule.select) : undefined;
+    const repositoryIds = tracing ? expectedEvidenceRepositories(model, rule.select) : undefined;
     const trace: RuleTrace | undefined = tracing ? {
       rule,
       scope,
       selectedFactCount: facts.length,
-      selectorEvidence: model.evidence.filter(item => item.factKind === rule.select.fact &&
-        (!repositoryIds || repositoryIds.has(item.repositoryId))),
+      selectorEvidence: relevantEvidence(model, rule.select.fact, repositoryIds),
       selectorGaps,
       decisions: []
     } : undefined;
