@@ -14,7 +14,8 @@ test("compiled CLI accepts baseline option after format and preserves accepted v
   const baseline = path.join(root, "baseline.json");
   await writeFile(path.join(root, "openapi.json"), JSON.stringify({
     openapi: "3.0.0",
-    paths: { "/test": { get: { operationId: "test" } } }
+    info: { title: "Test", version: "1.0.0" },
+    paths: { "/test": { get: { operationId: "test", responses: { "200": { description: "OK" } } } } }
   }));
   await writeFile(config, `repositories:
   contracts:
