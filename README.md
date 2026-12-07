@@ -331,6 +331,14 @@ The trace contains the rule and selector, count of selected facts, selector evid
 
 Proof collection is opt-in and does not change policy semantics or violation fingerprints. One selected rule per invocation bounds output; large rules can still produce substantial traces. This is rule-level evidence, not an automatic code fix or reconstruction of every compiler/SCIP decision. Only check scope is supported by this command.
 
+## Fail-closed configuration and evidence
+
+Configuration loading rejects unknown fields at every supported DSL level, malformed objects/arrays/scalars, invalid rule scope, duplicate rule IDs, reserved repository IDs, invalid fact equality types and non-repository fields used as repository selectors. Empty rule arrays remain valid for analysis-only commands; an enforcing pipeline must explicitly require its intended check rules. Roles and relation types are project-defined, not a built-in vocabulary.
+
+For registered repository facts, source selector coverage requires evidence from every configured repository of the expected producer type matching repository-role constraints. A missing record or evidence from the wrong producer cannot establish completeness. Global intent evidence remains scoped to @intent. Generic membership without a positive match also requires complete evidence from all expected candidates; a proven existential match can still establish membership despite unrelated partial target evidence. Explicit repositoryMatch/repositoryRelation quantifiers retain their existing semantics. Unknown custom in-memory fact kinds retain their evidence-driven behavior.
+
+A known violation remains FAIL even with gaps; applying a baseline never turns incomplete coverage into PASS. Explain includes the same selector gaps. This does not guarantee that analyzers discover all valid facts; unsupported source constructs and contract input semantics remain separate hardening work.
+
 ## Deliberate limits
 
 This is still a PoC.
