@@ -66,6 +66,7 @@ interface ClassInfo {
   file: ParsedFile;
   methodNodes: SyntaxNode[];
   directEndpoints: EndpointDraft[];
+  unresolvedClassPath?: boolean;
 }
 
 interface InterfaceEndpointEntry {
@@ -653,6 +654,8 @@ export async function analyzeJavaRepository(
         name,
         file,
         methodNodes: collectMethodNodeList(type.node),
+        unresolvedClassPath: annotations(directChild(type.node, "Modifiers"), file.source)
+          .some(annotation => annotation.name === "Path" && annotation.value === undefined),
         directEndpoints: directEndpoints(
           type.node,
           file.source,
@@ -751,6 +754,7 @@ export async function analyzeJavaRepository(
     const localFiles = new Map(parsedFiles.map((file) => [file.file, file]));
 
     for (const info of classes) {
+      if (info.unresolvedClassPath) continue;
       const sourceFile = relativeToRoot(info.file.file, repository.root);
       const starts = lineStarts(info.file.source);
 
