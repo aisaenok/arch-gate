@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { operationKey } from "../core/routes.js";
+import { ContractShapes, localPointer } from "./openapi-shapes.js";
 import type { AnalysisResult, Fact, ResolvedOpenApiRepository } from "../core/model.js";
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
@@ -43,20 +44,6 @@ async function parseDocument(file: string): Promise<DocumentObject> {
   return document;
 }
 
-function pointer(document: DocumentObject, ref: string): unknown {
-  if (!ref.startsWith("#/")) return undefined;
-  let value: unknown = document;
-  let fragment: string;
-  try { fragment = decodeURIComponent(ref.slice(2)); } catch { return undefined; }
-  for (const token of fragment.split("/")) {
-    if (/~(?![01])/.test(token)) return undefined;
-    const key = token.replace(/~1/g, "/").replace(/~0/g, "~");
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return undefined;
-    value = (value as DocumentObject)[key];
-  }
-  return value;
-}
-
 function resolvePathItem(document: DocumentObject, value: unknown, label: string, issues: string[]): DocumentObject | undefined {
   let item = object(value, label);
   const seen = new Set<unknown>();
@@ -71,7 +58,7 @@ function resolvePathItem(document: DocumentObject, value: unknown, label: string
       issues.push(`${label}: Path Item reference with siblings is unsupported`);
       return undefined;
     }
-    const target = pointer(document, item.$ref as string);
+    const target = localPointer(document, item.$ref as string);
     if (target === undefined) {
       issues.push(`${label}: unresolved or external Path Item reference ${item.$ref}`);
       return undefined;
@@ -84,6 +71,7 @@ function resolvePathItem(document: DocumentObject, value: unknown, label: string
 export async function analyzeOpenApiRepository(repository: ResolvedOpenApiRepository): Promise<AnalysisResult> {
   const document = await parseDocument(repository.openapiFile);
   const facts: Fact[] = [];
+  const shapes = new ContractShapes(document, repository.id);
   const issues: string[] = [];
   const paths = Object.hasOwn(document, "paths") ? object(document.paths, "paths") : {};
   const components = Object.hasOwn(document, "components") ? object(document.components, "components") : {};
@@ -126,6 +114,7 @@ export async function analyzeOpenApiRepository(repository: ResolvedOpenApiReposi
         operationId: (operation.operationId as string | undefined) ?? `${upperMethod} ${apiPath}`,
         method: upperMethod, path: apiPath, operationKey: key
       });
+      shapes.add({ kind: "operation", key }, { operation, pathParameters: item.parameters ?? [] });
     }
   }
 
@@ -133,17 +122,19 @@ export async function analyzeOpenApiRepository(repository: ResolvedOpenApiReposi
     nonempty(name, "schema name");
     if (typeof schema !== "boolean" || !String(document.openapi).startsWith("3.1.")) object(schema, "schema " + name);
     facts.push({ kind: "contract-schema", repositoryId: repository.id, name });
+    shapes.add({ kind: "schema", key: name }, schema);
   }
 
   return {
-    facts,
+    facts: [...facts, ...shapes.facts],
     evidence: [
       {
         repositoryId: repository.id, producer: "openapi", factKind: "contract-operation",
         status: issues.length ? "partial" : "complete",
         message: issues.length ? issues.slice(0, 3).join("; ") : undefined
       },
-      { repositoryId: repository.id, producer: "openapi", factKind: "contract-schema", status: "complete" }
+      { repositoryId: repository.id, producer: "openapi", factKind: "contract-schema", status: "complete" },
+      ...shapes.evidence(issues)
     ]
   };
 }
