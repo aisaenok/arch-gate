@@ -83,6 +83,18 @@ export const FACT_DEFINITIONS = {
     producer: "openapi",
     fields: ["repositoryId", "name"]
   },
+  "contract-schema-shape": {
+    producer: "openapi",
+    fields: ["repositoryId", "name", "shapeHash", "shapeVersion"]
+  },
+  "contract-operation-shape": {
+    producer: "openapi",
+    fields: ["repositoryId", "operationKey", "shapeHash", "shapeVersion"]
+  },
+  "contract-schema-reference": {
+    producer: "openapi",
+    fields: ["repositoryId", "consumerKind", "consumerKey", "schemaName"]
+  },
   "backend-endpoint": {
     producer: "java",
     fields: [

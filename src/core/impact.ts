@@ -10,7 +10,7 @@ export type ImpactNode =
   | { kind: "schema"; repositoryId: string; name: string };
 
 export type ImpactReason =
-  | { kind: "module-dependency" | "http-reach" | "api-boundary-type"; fact: Fact }
+  | { kind: "module-dependency" | "http-reach" | "api-boundary-type" | "contract-schema-reference"; fact: Fact }
   | { kind: "policy-match"; ruleId: string; field: string; memberField: string; negated: boolean; current: Fact; candidate: Fact };
 
 export interface ImpactEdge {
@@ -68,11 +68,18 @@ function localFile(repositoryId: string, value: string | undefined): ImpactNode 
 function factNode(fact: Fact): ImpactNode | undefined {
   const repositoryId = stringValue(fact, "repositoryId");
   if (!repositoryId) return undefined;
-  if (fact.kind === "contract-operation") {
+  if (fact.kind === "contract-schema-reference") {
+    const key = stringValue(fact, "consumerKey");
+    if (!key) return undefined;
+    if (fact.consumerKind === "operation") return { kind: "operation", repositoryId, operationKey: key };
+    if (fact.consumerKind === "schema") return { kind: "schema", repositoryId, name: key };
+    return undefined;
+  }
+  if (fact.kind === "contract-operation" || fact.kind === "contract-operation-shape") {
     const operationKey = stringValue(fact, "operationKey");
     return operationKey ? { kind: "operation", repositoryId, operationKey } : undefined;
   }
-  if (fact.kind === "contract-schema") {
+  if (fact.kind === "contract-schema" || fact.kind === "contract-schema-shape") {
     const name = stringValue(fact, "name");
     return name ? { kind: "schema", repositoryId, name } : undefined;
   }
@@ -105,7 +112,10 @@ function localEdges(graph: Graph, snapshot: ArchitectureSnapshot): void {
     const node = factNode(fact);
     if (!node) continue;
     register(graph, node);
-    if (fact.kind === "module-dependency" && fact.internal === true && fact.resolved === true) {
+    if (fact.kind === "contract-schema-reference") {
+      const name = stringValue(fact, "schemaName");
+      if (name) addEdge(graph, { kind: "schema", repositoryId: node.repositoryId, name }, node, { kind: "contract-schema-reference", fact });
+    } else if (fact.kind === "module-dependency" && fact.internal === true && fact.resolved === true) {
       addEdge(graph, localFile(node.repositoryId, stringValue(fact, "targetFile")), node, {
         kind: "module-dependency", fact
       });

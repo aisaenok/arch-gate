@@ -29,7 +29,8 @@ function fixture(facts: Fact[], root = "/workspace/first", partial = false, rule
     facts,
     evidence: [
       { repositoryId: "contracts", producer: "openapi", factKind: "contract-operation", status: partial ? "partial" : "complete" },
-      { repositoryId: "contracts", producer: "openapi", factKind: "contract-schema", status: "complete" }
+      { repositoryId: "contracts", producer: "openapi", factKind: "contract-schema", status: "complete" },
+      ...["contract-schema-shape", "contract-operation-shape", "contract-schema-reference"].map(factKind => ({ repositoryId: "contracts", producer: "openapi", factKind, status: "complete" as const }))
     ]
   };
   return createSnapshot(model, rules, evaluateRules(model, rules, "check"));
