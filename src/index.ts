@@ -2,6 +2,7 @@
 import path from "node:path";
 import { loadIntent } from "./analyzers/intent.js";
 import { loadConfig } from "./config/load.js";
+import { runCiCheck } from "./ci/check.js";
 import { runCheck, runPlan, runSnapshot, explainRule } from "./engine.js";
 import { report } from "./report.js";
 import { applyBaseline, createBaseline, readBaseline, writeBaseline, pruneBaseline } from "./core/baseline.js";
@@ -23,7 +24,7 @@ interface CliOptions {
 
 function usage(): never {
   console.error(
-    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate impact --before <file> --after <file> [--format text|json]\n  arch-gate explain --config <file> --rule <id> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
+    `Usage:\n  arch-gate check --config <file> [--format text|json] [--baseline <file>]\n  arch-gate ci-check --config <file> --manifest <file> [--baseline <file>]\n  arch-gate plan <intent.json> --config <file> [--format text|json]\n  arch-gate baseline create --config <file> --output <file>\n  arch-gate baseline prune --config <file> --output <file>\n  arch-gate snapshot --config <file> --output <file>\n  arch-gate diff --before <file> --after <file> [--format text|json]\n  arch-gate impact --before <file> --after <file> [--format text|json]\n  arch-gate explain --config <file> --rule <id> [--format text|json]\n  arch-gate scip-index --config <file> --repository <id> -- <indexer> [args...]`
   );
   process.exit(2);
 }
@@ -245,8 +246,22 @@ async function explainCommand(argv: string[]): Promise<void> {
   process.exitCode = exitCode(result);
 }
 
+async function ciCheckCommand(argv: string[]): Promise<void> {
+  const options = namedOptions(argv, ["--config", "--manifest", "--baseline"]);
+  const config = options.get("--config");
+  const manifest = options.get("--manifest");
+  if (!config || !manifest) usage();
+  const result = await runCiCheck(config, manifest, options.get("--baseline"));
+  console.log(JSON.stringify(result, null, 2));
+  process.exitCode = exitCode(result.result);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === "ci-check") {
+    await ciCheckCommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === "explain") {
     await explainCommand(argv.slice(1));
     return;
