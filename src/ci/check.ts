@@ -101,10 +101,16 @@ async function verifyRepositories(config: ResolvedGateConfig, manifest: CiManife
     if (verified.get(checkout) !== manifest.repositories[repo.id]) throw new Error(`CI revision mismatch: ${repo.id}`);
     if (repo.type === "openapi") {
       await checkPath(root, repo.openapiFile);
+      await git(root, ["ls-files", "--error-unmatch", "--", path.relative(root, repo.openapiFile)]);
       continue;
     }
     if (!repo.scipIndexFile || !repo.scipFreshness) throw new Error(`CI requires SCIP freshness for ${repo.id}`);
-    const paths = [repo.scipIndexFile, repo.scipFreshness.manifestFile, ...repo.scipFreshness.inputPaths];
+    const paths = [repo.scipIndexFile, repo.scipFreshness.manifestFile];
+    // Explicit freshness inputs may include hoisted packages and external resolved dependencies.
+    for (const input of repo.scipFreshness.inputPaths) {
+      if (inside(root, input)) await checkPath(root, input);
+      else if (await realpath(input) !== path.resolve(input)) throw new Error(`CI external freshness input must use its real path: ${input}`);
+    }
     if (repo.type === "java") paths.push(...repo.sourceDirs);
     else paths.push(repo.sourceDir, ...repo.generatedRuntimeDirs, ...repo.allowDirectHttpDirs, ...repo.allowManualContractTypeDirs);
     for (const file of paths) await checkPath(root, file);
