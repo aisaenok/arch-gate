@@ -22,6 +22,7 @@ jobs:
           cp -R dist/src bundle/dist/
           cp -R node_modules bundle/
           cp package.json package-lock.json README.md bundle/
+          cp -R pilot bundle/
           version="$(node -p 'require("./package.json").version')"
           printf '%s\n' "$GITHUB_SHA" > bundle/REVISION
           tar -czf "arch-gate-${version}-${GITHUB_SHA}.tar.gz" -C bundle .
@@ -32,3 +33,13 @@ jobs:
           path: |
             arch-gate-*.tar.gz
             SHA256SUMS
+  pilot-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - run: npm ci
+      - run: npm run build
+      - run: node --test dist/tests/pilot-kit.test.js

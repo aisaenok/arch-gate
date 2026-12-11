@@ -16,6 +16,10 @@ source / contracts / intent
  PASS / FAIL / PARTIAL
 ```
 
+## Real-project pilot
+
+See [pilot/README.md](pilot/README.md) for the advisory PL / api-contracts / BH rollout, a scoped policy template, a portable evidence collector, and the review checklist. Do not begin with blocking CI or baseline acceptance.
+
 ## Why evidence matters
 
 A green result is meaningful only when the tool had enough evidence to judge the rule.

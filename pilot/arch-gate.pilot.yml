@@ -1,0 +1,206 @@
+# Copy to the common checkout parent as arch-gate.pilot.yml.
+# Adapt all paths to actual project layout before indexing. No freshness claim in first diagnostic run.
+repositories:
+  frontend:
+    type: typescript
+    root: ./pl
+    roles: [api-consumer]
+    sourceDir: src
+    scipIndex: index.scip
+    generatedRuntimeDirs:
+      - src/shared/api/generated
+    allowDirectHttpDirs: []
+    allowManualContractTypeDirs: []
+    httpModules:
+      - axios
+
+  contracts:
+    type: openapi
+    root: ./api-contracts
+    roles: [api-contract]
+    openapi: openapi.yaml
+
+  backend:
+    type: java
+    root: ./bh
+    roles: [api-provider]
+    sourceDirs:
+      - src/main/java
+    frameworks:
+      - jax-rs
+    scipIndex: index.scip
+
+relations:
+  - type: implemented-by
+    from: contracts
+    to: backend
+
+  - type: generated-for
+    from: contracts
+    to: frontend
+
+rules:
+  - id: API001
+    description: API consumer code may reach HTTP only through generated runtime
+    scope: check
+    select:
+      fact: http-reach
+      repositoryRoles:
+        - field: repositoryId
+          role: api-consumer
+      where:
+        - field: sourceDirectHttpAllowed
+          equals: false
+    assert:
+      - field: throughGeneratedRuntime
+        equals: true
+        message: HTTP is reachable without passing through generated runtime
+    sourceField: sourceFile
+    targetField: terminalFile
+
+  - id: API002
+    description: Request types crossing generated API boundary need contract provenance
+    scope: check
+    select:
+      fact: api-boundary-type
+      repositoryRoles:
+        - field: repositoryId
+          role: api-consumer
+    assert:
+      - field: contractTypeProvenance
+        equals: true
+        message: A request passed to generated API is typed from a local non-contract declaration
+    sourceField: source
+    targetField: actualType
+
+  - id: API003
+    description: Generated runtime HTTP operations must exist in the API contract
+    scope: check
+    select:
+      fact: http-call
+      repositoryRoles:
+        - field: repositoryId
+          role: api-consumer
+      where:
+        - field: sourceGenerated
+          equals: true
+        - field: operationKeyKnown
+          equals: true
+    assert:
+      - field: operationKey
+        memberOf:
+          fact: contract-operation
+          field: operationKey
+          repositoryRoles:
+            - field: repositoryId
+              role: api-contract
+          repositoryRelation:
+            type: generated-for
+            currentField: repositoryId
+            candidateField: repositoryId
+            direction: incoming
+            quantifier: any
+        message: Generated runtime calls an HTTP operation absent from its related API contract
+    sourceField: source
+    targetField: operationKey
+
+  - id: API004
+    description: Generated runtime HTTP routes must be statically identifiable
+    scope: check
+    select:
+      fact: http-call
+      repositoryRoles:
+        - field: repositoryId
+          role: api-consumer
+      where:
+        - field: sourceGenerated
+          equals: true
+    assert:
+      - field: operationKeyKnown
+        equals: true
+        message: Generated runtime HTTP call has an unresolved method/path
+    sourceField: source
+    targetField: transport
+
+  - id: API005
+    description: Backend endpoints must exist in the API contract
+    scope: check
+    select:
+      fact: backend-endpoint
+      repositoryRoles:
+        - field: repositoryId
+          role: api-provider
+    assert:
+      - field: operationKey
+        memberOf:
+          fact: contract-operation
+          field: operationKey
+          repositoryRoles:
+            - field: repositoryId
+              role: api-contract
+          repositoryRelation:
+            type: implemented-by
+            currentField: repositoryId
+            candidateField: repositoryId
+            direction: incoming
+            quantifier: any
+        message: JAX-RS endpoint is absent from its related API contract
+    sourceField: source
+    targetField: operationKey
+
+  - id: API006
+    description: Every API contract operation must be implemented by the backend
+    scope: check
+    select:
+      fact: contract-operation
+      repositoryRoles:
+        - field: repositoryId
+          role: api-contract
+    assert:
+      - field: operationKey
+        memberOf:
+          fact: backend-endpoint
+          field: operationKey
+          repositoryRoles:
+            - field: repositoryId
+              role: api-provider
+          repositoryRelation:
+            type: implemented-by
+            currentField: repositoryId
+            candidateField: repositoryId
+            direction: outgoing
+            quantifier: all
+        message: API contract operation has no implementation in every related backend
+    sourceField: operationId
+    targetField: operationKey
+
+  - id: API007
+    description: Every API contract operation must exist in generated frontend runtime
+    scope: check
+    select:
+      fact: contract-operation
+      repositoryRoles:
+        - field: repositoryId
+          role: api-contract
+    assert:
+      - field: operationKey
+        memberOf:
+          fact: http-call
+          field: operationKey
+          repositoryRoles:
+            - field: repositoryId
+              role: api-consumer
+          where:
+            - field: sourceGenerated
+              equals: true
+            - field: operationKeyKnown
+              equals: true
+          repositoryRelation:
+            type: generated-for
+            currentField: repositoryId
+            candidateField: repositoryId
+            direction: outgoing
+            quantifier: all
+        message: API contract operation has no generated call in every related frontend
+    sourceField: operationId
+    targetField: operationKey
