@@ -1,0 +1,22 @@
+name: gate-ci
+on:
+  push:
+    branches: [main, feat/production-ci-profile]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Bootstrap lockfile for review
+        if: ${{ hashFiles('package-lock.json') == '' }}
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          node -e 'const b=require("fs").readFileSync("package-lock.json").toString("base64");for(let i=0;i<b.length;i+=2000)console.log("LOCK_CHUNK "+b.slice(i,i+2000))'
+      - run: npm ci
+      - run: npm test
