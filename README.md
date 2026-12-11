@@ -365,6 +365,27 @@ The fingerprint algorithm sha256-v1 sorts object keys, preserves array order, an
 
 Unresolved/external references, nested JSON pointers, resource/dynamic reference semantics, non-JSON or cyclic YAML values and traversal limits yield partial shape/reference evidence. The scanner conservatively recognizes reference keywords in traversed objects; arbitrary example/extension data can therefore trigger partial evidence. No remote fetching occurs. Known identity facts remain independent; check rules based only on operation/schema identities preserve existing semantics and fingerprints. Snapshot/Diff/Impact require the new evidence, so pre-feature snapshots compare as PARTIAL; regenerate both snapshots with the same version. Shape changes propagate along schema reference edges and existing scoped policy matches into frontend/backend dependents. No automatic proof of DTO compatibility between TypeScript, OpenAPI and Java is claimed. Global security/server settings, implicit discriminator mappings, runtime behavior and arbitrary schema equivalence are not modeled by this fingerprint.
 
+## Strict CI integration
+
+Use `arch-gate ci-check --config <trusted-config> --manifest <trusted-manifest> [--baseline <trusted-baseline>]` for an enforcing pipeline. A version-1 JSON manifest contains:
+
+- configSha256: SHA-256 of exact policy bytes.
+- baselineSha256: SHA-256 of exact approved baseline bytes, or null when no baseline is allowed.
+- repositories: exact logical repository ID → full Git commit SHA map. Logical repositories in a monorepo may share a commit.
+- requiredCheckRules: nonempty array of mandatory check/both-scope rule IDs.
+
+The manifest must come from the trusted pipeline, not the change under review. Gate validates policy and baseline hashes, exact repository ID set, required rule IDs, clean tracked worktrees and exact HEAD commits before and after analysis. Configured source/index/output paths must remain inside their logical repository; OpenAPI input must be tracked. Explicit freshness dependencies outside a repository (hoisted modules, Maven artifacts) are permitted with canonical paths; pin their resolution in the trusted build process. Every Java/TypeScript repository requires configured SCIP freshness. Full snapshot evidence is required, not just evidence queried by check rules. Existing baseline allowances never suppress gaps.
+
+The JSON output contains the checked manifest, evaluation result and global coverage issues. Exit 0 = pass, 1 = violation, 2 = invalid inputs/tool error, 3 = incomplete evidence. In enforcing Jenkins/GitHub CI, all nonzero exits block. Advisory mode may publish outcomes without blocking, but must retain the actual exit status.
+
+### Trust and reproducibility boundary
+
+The direct gate CI uses the checked-in npm lockfile, Node 22.16.0 and npm ci. It tests and builds a runtime archive containing compiled code and installed production dependencies, labelled by package version and exact build revision, with SHA256SUMS. Promote only artifacts from a protected reviewed revision; pin archive digest and runtime Node version in deployment. Do not fetch a mutable main branch in enforcing CI. No public package publishing is performed.
+
+In a dedicated isolated workspace, checkout exact approved commits, install dependencies and generate SCIP indexes with trusted pinned indexer/build commands, then run ci-check with the trusted manifest, policy and baseline mounted outside candidate control. Archive JSON evidence with restricted access. Do not let an untrusted PR supply the Jenkinsfile, runner, tool bundle, policy, baseline or expected hashes. Indexing and builds can execute candidate code; isolate them from credentials and protected artifacts. Separate privileges and use a read-only analysis workspace where possible.
+
+These checks are consistency checks, not cryptographic attestation of an untrusted runner. Git HEAD does not bind untracked/generated outputs or dependency caches, and the gate cannot prove declared freshness inputs are exhaustive, detect every concurrent edit, or guarantee absence of symlink tricks in descendants. Build tooling and checkout identity must be trusted by CI. The archive is a Linux CI build artifact, not a universal platform installer. See the lab for the end-to-end profile example.
+
 ## Deliberate limits
 
 This is still a PoC.
