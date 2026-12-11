@@ -1,7 +1,7 @@
 name: gate-ci
 on:
   push:
-    branches: [main, feat/production-ci-profile]
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -13,10 +13,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.16.0
-      - name: Bootstrap lockfile for review
-        if: ${{ hashFiles('package-lock.json') == '' }}
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          node -e 'const b=require("fs").readFileSync("package-lock.json").toString("base64");for(let i=0;i<b.length;i+=2000)console.log("LOCK_CHUNK "+b.slice(i,i+2000))'
       - run: npm ci
       - run: npm test
+      - name: Assemble versioned runtime bundle
+        run: |
+          npm ci --omit=dev
+          mkdir -p bundle/dist
+          cp -R dist/src bundle/dist/
+          cp -R node_modules bundle/
+          cp package.json package-lock.json README.md bundle/
+          version="$(node -p 'require("./package.json").version')"
+          printf '%s\n' "$GITHUB_SHA" > bundle/REVISION
+          tar -czf "arch-gate-${version}-${GITHUB_SHA}.tar.gz" -C bundle .
+          sha256sum arch-gate-*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-gate-runtime-${{ github.sha }}
+          path: |
+            arch-gate-*.tar.gz
+            SHA256SUMS
